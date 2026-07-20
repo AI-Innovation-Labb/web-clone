@@ -1,22 +1,40 @@
+import path from "node:path";
 import { createRequire } from "node:module";
+import { skillRoot } from "./runtime.mjs";
 
-const require = createRequire(import.meta.url);
+const skillRequire = createRequire(import.meta.url);
 
-export function loadPlaywright() {
-  const candidates = [
-    "playwright",
-    "/Users/jane/.shared-skills/Browser/node_modules/playwright",
-    "/Users/jane/ZenDrop/node_modules/playwright",
-    "/Users/jane/.nvm/versions/node/v22.14.0/lib/node_modules/@playwright/mcp/node_modules/playwright",
-  ];
+function projectRequire(projectDir) {
+  return createRequire(path.join(path.resolve(projectDir), "package.json"));
+}
+
+export function findPlaywright({ projectDir = process.cwd() } = {}) {
+  const candidates = [];
+  if (process.env.WEB_CLONE_PLAYWRIGHT_PATH) {
+    candidates.push({
+      require: skillRequire,
+      request: process.env.WEB_CLONE_PLAYWRIGHT_PATH,
+      source: "environment",
+    });
+  }
+  candidates.push({ require: projectRequire(projectDir), request: "playwright", source: "project" });
+  candidates.push({ require: skillRequire, request: "playwright", source: "skill" });
+
   for (const candidate of candidates) {
     try {
-      return require(candidate);
+      return { playwright: candidate.require(candidate.request), source: candidate.source };
     } catch {
-      // Try next candidate.
+      // Try the next supported source.
     }
   }
-  throw new Error("Playwright not found. Run `npm install -D playwright` in the clone project, or install the Browser skill dependencies.");
+
+  throw new Error(
+    `Playwright not found. Set WEB_CLONE_PLAYWRIGHT_PATH, install it in ${path.resolve(projectDir)}, or run npm install in ${skillRoot}.`,
+  );
+}
+
+export function loadPlaywright(options) {
+  return findPlaywright(options).playwright;
 }
 
 export async function launchChromium(chromium) {
