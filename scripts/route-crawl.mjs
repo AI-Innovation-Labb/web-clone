@@ -104,11 +104,32 @@ async function collectPage(page) {
       tag: node.tagName.toLowerCase(),
       text: text(node).slice(0, 160),
     }));
+    const structuredDataTypes = Array.from(document.querySelectorAll("script[type='application/ld+json']")).flatMap((node) => {
+      try {
+        const value = JSON.parse(node.textContent);
+        return [value["@type"]].flat().filter(Boolean);
+      } catch {
+        return [];
+      }
+    });
     return {
       href: location.href,
       title: document.title || "",
       lang: document.documentElement.lang || "",
+      locale: document.documentElement.lang || "",
       metaDescription: document.querySelector("meta[name='description']")?.content || "",
+      canonical: document.querySelector("link[rel='canonical']")?.href || "",
+      robots: document.querySelector("meta[name='robots']")?.content || "",
+      openGraph: Object.fromEntries(Array.from(document.querySelectorAll("meta[property^='og:']"))
+        .map((node) => [node.getAttribute("property"), node.content])),
+      structuredDataTypes,
+      forms: Array.from(document.forms).map((form) => ({
+        action: form.action,
+        method: form.method,
+        fields: Array.from(form.elements).map((field) => ({ name: field.name, type: field.type, required: field.required })),
+      })),
+      images: Array.from(document.images).map((image) => ({ src: image.currentSrc || image.src, alt: image.alt })),
+      downloads: Array.from(document.querySelectorAll("a[download],a[href$='.pdf'],a[href$='.doc'],a[href$='.docx']")).map((a) => a.href),
       h1: Array.from(document.querySelectorAll("h1")).map((node) => text(node)).filter(Boolean).slice(0, 8),
       headings,
       scrollHeight: document.documentElement.scrollHeight,
@@ -183,7 +204,16 @@ try {
         status: response?.status() || 0,
         title: data.title,
         lang: data.lang,
+        locale: data.locale,
         metaDescription: data.metaDescription,
+        canonical: data.canonical,
+        inScope: true,
+        robots: data.robots,
+        openGraph: data.openGraph,
+        structuredDataTypes: data.structuredDataTypes,
+        forms: data.forms,
+        images: data.images,
+        downloads: data.downloads,
         h1: data.h1,
         headings: data.headings,
         counts: data.counts,
@@ -199,7 +229,7 @@ try {
         queue.push({ url: nextUrl, depth: current.depth + 1, from: current.url });
       }
     } catch (error) {
-      skipped.push({ url: current.url, reason: error.message });
+      skipped.push({ url: current.url, reason: error.message, inScope: false });
     } finally {
       page.off("console", onConsole);
     }

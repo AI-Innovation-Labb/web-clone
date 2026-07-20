@@ -119,6 +119,14 @@ async function collectSignals(page) {
       width: img.naturalWidth || img.width || 0,
       height: img.naturalHeight || img.height || 0,
     }));
+    const structuredDataTypes = bySelector("script[type='application/ld+json']").flatMap((node) => {
+      try {
+        const value = JSON.parse(node.textContent);
+        return [value["@type"]].flat().filter(Boolean);
+      } catch {
+        return [];
+      }
+    });
     const canvases = bySelector("canvas").map((canvas) => ({
       width: canvas.width,
       height: canvas.height,
@@ -129,6 +137,7 @@ async function collectSignals(page) {
       href: location.href,
       title: document.title,
       lang: document.documentElement.lang || "",
+      locale: document.documentElement.lang || "",
       bodyTextChars: (document.body?.innerText || "").length,
       scrollHeight: document.documentElement.scrollHeight,
       viewport: {
@@ -138,6 +147,17 @@ async function collectSignals(page) {
       h1: bySelector("h1").map((h) => text(h)).filter(Boolean).slice(0, 10),
       headings,
       metaDescription: document.querySelector("meta[name='description']")?.content || "",
+      canonical: document.querySelector("link[rel='canonical']")?.href || "",
+      robots: document.querySelector("meta[name='robots']")?.content || "",
+      openGraph: Object.fromEntries(bySelector("meta[property^='og:']")
+        .map((node) => [node.getAttribute("property"), node.content])),
+      structuredDataTypes,
+      forms: Array.from(document.forms).map((form) => ({
+        action: form.action,
+        method: form.method,
+        fields: Array.from(form.elements).map((field) => ({ name: field.name, type: field.type, required: field.required })),
+      })),
+      downloads: bySelector("a[download],a[href$='.pdf'],a[href$='.doc'],a[href$='.docx']").map((a) => a.href),
       counts: {
         links: bySelector("a[href]").length,
         images: bySelector("img").length,
