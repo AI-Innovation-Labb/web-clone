@@ -121,4 +121,4 @@ node "<skill-dir>/scripts/dna-scaffold.mjs" \
 ## 和 WebGL 逆向分支的分工
 
 - `visual_effects` 里标了 `heavy-immersive` / `WebGL/Three.js` / `shader_effects.enabled=true` 的站，**别用 DNA 去"近似"那个特效**——那是 `effect-extraction.md` + `reverse-engineering.md` 的活，要逆向真实现。
-- DNA 在这种站里只负责"特效**之外**"的设计层（配色/排版/布局/普通动效），特效本身走逆向或委托 web-shader-extractor。
+- DNA 在这种站里只负责"特效**之外**"的设计层（配色/排版/布局/普通动效）；特效本身走本 skill 的规范逆向流程，可选择用 web-shader-extractor 加速，但不依赖委托。

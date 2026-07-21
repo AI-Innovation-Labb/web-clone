@@ -55,12 +55,13 @@ sourcemaps/
 baseline/
 screenshots/
 visual-diff.json
+automated-evidence.md
 design-dna.json
 audit-report.md
 teardown.md
 ```
 
-Use `teardown.md` for complex source analysis. Every advanced finding must be labeled `SOURCE`, `PARTIAL`, or `GUESS`. Use `baseline/` for a minimal raw replay and frame evidence before projectizing a WebGL/Canvas effect.
+Use `docs/web-clone/teardown.md` for complex source analysis. Every advanced finding must be labeled `SOURCE`, `PARTIAL`, or `GUESS`. Use `baseline/` for a minimal raw replay and frame evidence before projectizing a WebGL/Canvas effect. Keep `automated-evidence.md` as provisional tool output; never substitute it for the final `acceptance-report.md`.
 
 ## Acceptance Report Template
 

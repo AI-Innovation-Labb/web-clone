@@ -1,8 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const skill = fs.readFileSync(new URL("../../SKILL.md", import.meta.url), "utf8");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const referenceGuidance = fs
+  .readdirSync(path.join(root, "references"))
+  .filter((name) => name.endsWith(".md"))
+  .sort()
+  .map((name) => ({
+    name,
+    text: fs.readFileSync(path.join(root, "references", name), "utf8"),
+  }));
+const trackedGuidance = [
+  { name: "SKILL.md", text: skill },
+  ...referenceGuidance,
+];
 
 test("SKILL frontmatter is portable and discoverable", () => {
   const frontmatter = skill.match(/^---\n([\s\S]*?)\n---/)?.[1] || "";
@@ -26,5 +41,72 @@ test("SKILL stays concise and references enterprise contracts", () => {
 });
 
 test("tracked skill guidance has no required personal path", () => {
-  assert.doesNotMatch(skill, /\/Users\/jane|~\/projects\/website-clones/);
+  for (const { name, text } of trackedGuidance) {
+    assert.doesNotMatch(text, /\/Users\/[A-Za-z0-9._-]+(?:\/|\b)/, name);
+    assert.doesNotMatch(
+      text,
+      /[A-Za-z]:[\\/]Users[\\/][^\\/\s`]+/,
+      name,
+    );
+    assert.doesNotMatch(
+      text,
+      /(?:\$HOME|\$\{HOME\})\/(?:Desktop|Documents|projects|workspace|work)(?:\/|\b)/,
+      name,
+    );
+
+    for (const match of text.matchAll(/~\/[^\s`"')]+/g)) {
+      assert.match(
+        match[0],
+        /^~\/\.(?:agents|claude|codex)\/skills(?:\/|$)/,
+        `${name}: only generic skill installation paths may use ~/`,
+      );
+    }
+  }
+});
+
+test("acceptance distinguishes structural recon from exact viewport evidence", () => {
+  const acceptance = referenceGuidance.find(
+    ({ name }) => name === "acceptance.md",
+  )?.text;
+  assert.match(skill, /recon-site[^\n]*full-page|full-page[^\n]*recon-site/i);
+  assert.match(skill, /structural evidence only/i);
+  assert.match(acceptance, /structural evidence only/i);
+  assert.match(acceptance, /1440x900[\s\S]*768x1024[\s\S]*390x844/);
+  assert.match(acceptance, /host browser-control tool|separate Playwright viewport capture/i);
+  assert.match(acceptance, /fixed\/sticky/i);
+});
+
+test("automated comparison writes provisional evidence, not final acceptance", () => {
+  const acceptance = referenceGuidance.find(
+    ({ name }) => name === "acceptance.md",
+  )?.text;
+  assert.match(skill, /--out "\$DOCS\/automated-evidence\.md"/);
+  assert.match(skill, /never overwrite[^\n]*acceptance-report\.md/i);
+  assert.match(acceptance, /automated-evidence\.md/);
+  assert.match(acceptance, /fixed-gate statuses[^\n]*provisional/i);
+  assert.match(
+    acceptance,
+    /raw metrics[\s\S]*source-derived tolerances[\s\S]*build[\s\S]*network[\s\S]*accessibility[\s\S]*content rights/i,
+  );
+});
+
+test("advanced references keep rights and delegation optional", () => {
+  const staticMirror = referenceGuidance.find(
+    ({ name }) => name === "static-mirror.md",
+  )?.text;
+  const effectExtraction = referenceGuidance.find(
+    ({ name }) => name === "effect-extraction.md",
+  )?.text;
+  assert.match(staticMirror, /self-hosting rights/i);
+  assert.match(staticMirror, /approved hosted kit/i);
+  assert.match(staticMirror, /licensed replacement/i);
+  assert.match(effectExtraction, /optional acceleration/i);
+  assert.match(effectExtraction, /local workflow[^\n]*normative/i);
+  assert.doesNotMatch(effectExtraction, /直接把[^\n]*委托/);
+});
+
+test("complex teardown artifact uses one lowercase path", () => {
+  const combined = trackedGuidance.map(({ text }) => text).join("\n");
+  assert.doesNotMatch(combined, /TEARDOWN\.md/);
+  assert.match(combined, /docs\/web-clone\/teardown\.md/);
 });

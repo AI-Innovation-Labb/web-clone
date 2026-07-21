@@ -73,7 +73,7 @@ Preflight must not install global tools or alter user-wide configuration. Follow
 
 ### 3. Reconnoiter the Source
 
-Capture the original at `1440x900`, `768x1024`, and `390x844` unless the brief sets other viewports. Record cold-load motion separately from warm steady state. Crawl same-site routes, navigation and footer links, locales, canonical URLs, metadata, schema, forms, downloads, embeds, fonts, CSS backgrounds, images, video, Canvas, and WebGL.
+Use `recon-site.mjs` for full-page width captures and inventory; those screenshots are structural evidence only, not exact viewport evidence. Separately capture the original at exact `1440x900`, `768x1024`, and `390x844` viewports with the host browser-control tool or a separate Playwright viewport capture. Record fixed/sticky UI and cold-load motion separately from warm steady state. Crawl same-site routes, navigation and footer links, locales, canonical URLs, metadata, schema, forms, downloads, embeds, fonts, CSS backgrounds, images, video, Canvas, and WebGL.
 
 ```bash
 DOCS="$PROJECT/docs/web-clone"
@@ -127,7 +127,7 @@ Do not improve away target behavior during faithful migration. Do not leak sourc
 
 ### 7. Run Measured Acceptance
 
-Read [acceptance.md](references/acceptance.md) before any final QA or fidelity statement. Compare original and reconstruction at identical viewport, scroll position, interaction state, media time, font readiness, device scale, and motion phase. Establish tolerances from repeated source captures; mask dynamic regions explicitly.
+Read [acceptance.md](references/acceptance.md) before any final QA or fidelity statement. Compare original and reconstruction at identical viewport, scroll position, interaction state, media time, font readiness, device scale, and motion phase. Establish tolerances from repeated source captures; mask dynamic regions explicitly. `recon-site.mjs` full-page width captures remain structural evidence only. Capture exact `1440x900`, `768x1024`, and `390x844` viewport/state pairs, including fixed/sticky UI, with the host browser-control tool or a separate Playwright viewport capture.
 
 Capture clone recon, routes, and interactions with the same configuration as the source:
 
@@ -145,8 +145,8 @@ Then run visual metrics and aggregate evidence:
 
 ```bash
 node "$SKILL_DIR/scripts/visual-diff.mjs" \
-  --original "$DOCS/recon/screenshots/original-1440.png" \
-  --clone "$DOCS/recon/screenshots/clone-1440.png" \
+  --original "$DOCS/screenshots/original/home-1440x900-warm.png" \
+  --clone "$DOCS/screenshots/clone/home-1440x900-warm.png" \
   --out "$DOCS/visual-diff.json" \
   --diff "$DOCS/screenshots/diff.png"
 
@@ -158,10 +158,11 @@ node "$SKILL_DIR/scripts/compare-recon.mjs" \
   --original-routes "$DOCS/routes-original/original-route-map.json" \
   --clone-routes "$DOCS/routes-clone/clone-route-map.json" \
   --original-interactions "$DOCS/interactions-original/original-interactions.json" \
-  --clone-interactions "$DOCS/interactions-clone/clone-interactions.json"
+  --clone-interactions "$DOCS/interactions-clone/clone-interactions.json" \
+  --out "$DOCS/automated-evidence.md"
 ```
 
-Also run project lint, typecheck, tests, and production build when available; check route and interaction matrices, keyboard access, reduced motion, headings, landmarks, focus, alt text, labels, contrast, overflow, console/page errors, failed assets, unexpected original-host requests, credentials, and analytics identifiers.
+The `compare-recon.mjs` output is intermediate automated evidence; it must never overwrite `acceptance-report.md`, and its fixed-gate statuses are provisional. Complete the final report by combining raw metrics with source-derived tolerances and the build, network, accessibility, and content-rights checks in [acceptance.md](references/acceptance.md). Also run project lint, typecheck, tests, and production build when available; check route and interaction matrices, keyboard access, reduced motion, headings, landmarks, focus, alt text, labels, contrast, overflow, console/page errors, failed assets, unexpected original-host requests, credentials, and analytics identifiers.
 
 ### 8. Handoff Explicit Status
 

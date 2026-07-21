@@ -31,8 +31,10 @@ node "<skill-dir>/scripts/mirror-site.mjs" \
 ## 镜像后的手工收尾（让它离线 1:1 跑）
 脚本只搬同源资产、不自动改写——**第三方按 `third-party.json` 人工处理**：
 
-1. **自托管锁域名字体（最常见=Adobe Typekit）**
-   Typekit kit 锁授权域名，远程 `@import` 换域名后可能不渲染 → 自托管：
+1. **先确认字体权利，再决定托管方式（最常见=Adobe Typekit）**
+   下载或自托管字体前，必须取得覆盖目标部署的明确 **self-hosting rights**。若许可证不允许自托管，保留目标域名已获批准的 **approved hosted kit**，或改用 **licensed replacement**；不得因为浏览器能下载字体文件就推定可重新托管。
+
+   Typekit kit 可能锁授权域名。只有确认 self-hosting rights 后，才执行下面的自托管步骤：
    ```bash
    # ① 下 kit CSS（直连，typekit 常被代理挡 → 不要走 proxy）
    curl -sL -A "Mozilla/5.0 …Chrome…" -e "https://<站>/" "https://use.typekit.net/<kit>.css" -o site/typekit/kit.css
@@ -72,3 +74,4 @@ python3 -m http.server 8124      # 必须从 site/ 作 web 根，根相对路径
 - 结果：`scrollHeight` 精确一致、**0 console error**、hero 像素 diff **36/1.3M（5/5）**
 - 留在线：Vimeo 画廊视频 + unpkg Rive wasm（非核心）
 - 新任务应把镜像清单、网络证据和测量结果存入 `<project>/docs/web-clone/`，不得依赖历史本地记录。
+- 历史记录中的字体处理不证明新任务拥有 self-hosting rights，不能作为许可先例。

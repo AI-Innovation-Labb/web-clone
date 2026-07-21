@@ -9,7 +9,7 @@
 
 ## 一、证据分级（每条结论都打标签）
 
-写 TEARDOWN 时，渲染管线的每个关键事实都标一个级别，**默认按最低级算**：
+写 `<project>/docs/web-clone/teardown.md` 时，渲染管线的每个关键事实都标一个级别，**默认按最低级算**：
 
 | 标签 | 含义 | 例子 |
 |---|---|---|
@@ -52,22 +52,21 @@ web-clone 第一动作永远是"去 GitHub / source-map 找真源码"。但**特
 - 工具方向：spector.js 式的帧捕获、`WebGLRenderingContext` 原型打补丁记录调用、`getShaderSource` 拿编译后的 shader、preload script 在页面脚本前注入钩子。
 - 抓到的这些算 `SOURCE` 级——它们就是新的"真源码"，喂给 baseline-first 流程。
 
-## 五、什么时候委托 web-shader-extractor
+## 五、可选的 web-shader-extractor 加速
 
-如果你已经装了 `web-shader-extractor`（`npx skills add lixiaolin94/skills` 里的那个 skill），
-**遇到下面情况直接把特效那一段委托给它，web-clone 只当总入口**：
+`web-shader-extractor` is optional acceleration only. The local workflow above is normative and must work without delegation. 如果运行环境已经安装该 skill，可在下列情况选择用它加速其中一个特效子任务：
 
 - 站是 WebGL/WebGPU/重 Canvas 特效，且 GitHub + source-map 都找不到真源码；
 - 需要运行时帧捕获、逐帧比对、shader/uniform 级别的抠取；
 - 想要"先 baseline 复现、再独立工程化"的完整带闸流程。
 
-委托产物（最小可复现的 baseline + 证据包）拿回来后，**并入 `<project>/docs/web-clone/baseline/`**，
-按 web-clone 的产物规范补 `teardown.md` 和 `acceptance-report.md`，再继续验证和品牌/内容替换。
+可选加速产物（最小可复现的 baseline + 证据包）拿回来后，**并入 `<project>/docs/web-clone/baseline/`**，
+按 web-clone 的产物规范补 `docs/web-clone/teardown.md` 和 `acceptance-report.md`，再由本地工作流继续验证和品牌/内容替换。
 
-没装它也不影响：上面四节的纪律本身就能照着做，web-shader-extractor 只是把第四节的捕获机器做成了现成工具。
+没装它也不影响：上面四节是完整规范流程，web-shader-extractor 只把第四节的捕获机器做成现成工具，不能成为完成任务或验收的依赖。
 
 ## 与既有产物的衔接
 
-- TEARDOWN.md 的"A. 真实技术拆解"每条加证据标签（`SOURCE`/`PARTIAL`/`GUESS`）。
+- `docs/web-clone/teardown.md` 的"A. 真实技术拆解"每条加证据标签（`SOURCE`/`PARTIAL`/`GUESS`）。
 - "B. 二手分析校验表"本来就是在抓 GUESS 冒充 SOURCE，口径一致。
 - baseline 复现物建议留在 `<project>/docs/web-clone/baseline/`，和原始截图一起作为验证证据。

@@ -9,6 +9,7 @@
 - [Route matrix](#route-matrix)
 - [Interaction matrix](#interaction-matrix)
 - [Visual metrics](#visual-metrics)
+- [Automated evidence is intermediate](#automated-evidence-is-intermediate)
 - [Build, network, and console gates](#build-network-and-console-gates)
 - [Accessibility and responsive gates](#accessibility-and-responsive-gates)
 - [Report statuses](#report-statuses)
@@ -30,7 +31,7 @@ Stop or downgrade the claim when:
 - original-host requests, credentials, or analytics identifiers remain unexpectedly;
 - an advanced effect has no exact/approximate decision and evidence.
 
-A failed hard gate remains in `acceptance-report.md`. Do not hide it by averaging passing checks.
+A failed hard gate remains in `acceptance-report.md`. Do not hide it by averaging passing checks. Fixed-gate statuses emitted by automated tools are provisional until the complete acceptance contract is evaluated.
 
 ## Stable Capture Contract
 
@@ -56,13 +57,13 @@ For each comparable capture, record:
 
 The original and clone capture keys must match. Use the same browser engine when possible. Never resize one image to make mismatched dimensions comparable; fail the comparison and recapture.
 
-Default viewport set:
+Default exact viewport set:
 
 - desktop: `1440x900`;
 - tablet: `768x1024`;
 - mobile: `390x844`.
 
-Add breakpoint-adjacent widths when layout behavior changes. Full-page captures are useful for structure, but viewport captures are required for fixed/sticky UI and motion states.
+Add breakpoint-adjacent widths when layout behavior changes. The full-page width screenshots from `recon-site.mjs` are structural evidence only. They do not satisfy exact visual acceptance because their image height expands with document content and fixed/sticky UI may be represented differently. Use the host browser-control tool or a separate Playwright viewport capture for exact `1440x900`, `768x1024`, and `390x844` viewport/state evidence, including fixed/sticky UI and motion states.
 
 Wait for:
 
@@ -173,6 +174,12 @@ Interpretation rules:
 6. Treat an aggregate as a summary, not evidence that every route passed.
 
 An `exact` visual status requires measurements within the documented tolerance plus review of the diff. An unmeasured similarity can only be `approximate` or `blocked`.
+
+## Automated Evidence Is Intermediate
+
+Always direct `compare-recon.mjs` to `<project>/docs/web-clone/automated-evidence.md` with `--out`. Never write its output over `acceptance-report.md`. Its fixed-gate statuses are provisional because the command aggregates only the evidence supplied to it.
+
+The final `acceptance-report.md` must combine raw metrics with source-derived tolerances, then add build, network, accessibility, content rights, responsive, interaction, licensing, and external-service checks. A passing `automated-evidence.md` is one input to that report, not a final acceptance verdict.
 
 ## Build, Network, and Console Gates
 
