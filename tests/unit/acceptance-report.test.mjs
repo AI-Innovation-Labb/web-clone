@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { buildAcceptanceReport } from "../../scripts/compare-recon.mjs";
+
+const compareRecon = path.resolve("scripts/compare-recon.mjs");
+
+function temporaryProject(t) {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-acceptance-"));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  return project;
+}
 
 test("acceptance report presents measured evidence and explicit evidence statuses", () => {
   const markdown = buildAcceptanceReport({
@@ -55,4 +67,59 @@ test("acceptance report fails dimension mismatches and missing required routes",
   assert.match(markdown, /\| Visual comparison \| fail \| PNG dimensions must match\./);
   assert.match(markdown, /\| Route coverage \| fail \| 0% required-route coverage/);
   assert.match(markdown, /Missing required routes: \/contact/);
+});
+
+test("compare-recon CLI requires a project for its default output", (t) => {
+  const cwd = temporaryProject(t);
+  const result = spawnSync(process.execPath, [compareRecon, "--mode", "faithful-migration"], { cwd, encoding: "utf8" });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /--project/i);
+  assert.equal(fs.existsSync(path.join(cwd, "CLONE_REPORT.md")), false);
+});
+
+test("compare-recon CLI validates explicit modes and only infers a valid project mode", (t) => {
+  const project = temporaryProject(t);
+  const invalid = spawnSync(process.execPath, [compareRecon, "--project", project, "--mode", "unspecified"], { encoding: "utf8" });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /mode/i);
+
+  const artifactDir = path.join(project, "docs", "web-clone");
+  fs.mkdirSync(artifactDir, { recursive: true });
+  fs.writeFileSync(path.join(artifactDir, "project.json"), JSON.stringify({ mode: "unspecified" }));
+  const invalidInference = spawnSync(process.execPath, [compareRecon, "--project", project], { encoding: "utf8" });
+  assert.notEqual(invalidInference.status, 0);
+  assert.match(invalidInference.stderr, /mode/i);
+
+  fs.writeFileSync(path.join(artifactDir, "project.json"), JSON.stringify({ mode: "branded-recreation" }));
+  const inferred = spawnSync(process.execPath, [compareRecon, "--project", project], { encoding: "utf8" });
+
+  assert.equal(inferred.status, 0, inferred.stderr);
+  assert.equal(fs.existsSync(path.join(artifactDir, "acceptance-report.md")), true);
+});
+
+test("interaction evidence fails when the visible target count diverges", () => {
+  const markdown = buildAcceptanceReport({
+    mode: "branded-recreation",
+    originalInteractions: { actions: [{ changed: true }], discovered: { interactive: [{}, {}], canvases: [] } },
+    cloneInteractions: { actions: [{ changed: true }], discovered: { interactive: [{}], canvases: [] } },
+  });
+
+  assert.match(markdown, /\| Interaction evidence \| fail \|/);
+});
+
+test("empty recon captures and incomplete gates cannot produce a passing report", () => {
+  const emptyRecon = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { captures: [] },
+    clone: { captures: [] },
+  });
+  const visualOnly = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+  });
+
+  assert.match(emptyRecon, /- Status: not-run/);
+  assert.match(emptyRecon, /\| Recon capture \| not-run \|/);
+  assert.match(visualOnly, /- Status: not-run/);
 });

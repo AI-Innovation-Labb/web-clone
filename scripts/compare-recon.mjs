@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { artifactPaths } from "./lib/artifacts.mjs";
+import { artifactPaths, MODES } from "./lib/artifacts.mjs";
 import { isMain } from "./lib/runtime.mjs";
 
 const VALID_STATUSES = new Set(["pass", "fail", "manual-review", "not-applicable", "not-run"]);
@@ -132,7 +132,9 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
   const originalInteractive = originalInteractions.discovered?.interactive?.length || 0;
   const cloneInteractive = cloneInteractions.discovered?.interactive?.length || 0;
   return {
-    status: originalChanged === cloneChanged && originalCanvas === cloneCanvas ? "pass" : "fail",
+    status: originalChanged === cloneChanged
+      && originalCanvas === cloneCanvas
+      && originalInteractive === cloneInteractive ? "pass" : "fail",
     originalChanged,
     cloneChanged,
     originalCanvas,
@@ -143,7 +145,7 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
 }
 
 function reconAssessment(original, clone) {
-  if (!original || !clone) return { status: "not-run" };
+  if (!original?.captures?.length || !clone?.captures?.length) return { status: "not-run" };
   return { status: "pass", originalCaptures: original.captures?.length || 0, cloneCaptures: clone.captures?.length || 0 };
 }
 
@@ -154,9 +156,10 @@ function skippedChecks(evidence) {
   ];
 }
 
-function overallStatus(assessments) {
-  if (assessments.some((assessment) => assessment.status === "fail")) return "fail";
-  if (assessments.some((assessment) => assessment.status === "pass")) return "pass";
+function overallStatus({ visual, routes, interactions }) {
+  const gates = [visual, routes, interactions];
+  if (gates.some((assessment) => assessment.status === "fail")) return "fail";
+  if (gates.every((assessment) => assessment.status === "pass")) return "pass";
   return "not-run";
 }
 
@@ -190,7 +193,7 @@ export function buildAcceptanceReport({ mode = "unspecified", original = null, c
 
   return `# Acceptance Report
 
-- Status: ${overallStatus(assessments)}
+- Status: ${overallStatus({ visual, routes, interactions })}
 - Mode: ${mode}
 
 ## Evidence Status
@@ -234,18 +237,27 @@ ${reportFiles(files)}
 
 function defaultOutput(args) {
   if (args.out) return path.resolve(args.out);
-  if (args.project) return artifactPaths(args.project).acceptanceReport;
-  return path.resolve("CLONE_REPORT.md");
+  return artifactPaths(args.project).acceptanceReport;
 }
 
-function inferredMode(args) {
-  if (args.mode) return args.mode;
-  if (!args.project) return "unspecified";
+function assertMode(mode) {
+  if (!MODES.includes(mode)) {
+    throw new Error(`Unsupported mode: ${mode || "(missing)"}. Allowed modes: ${MODES.join(", ")}.`);
+  }
+  return mode;
+}
+
+function resolvedMode(args) {
+  if (args.mode) return assertMode(args.mode);
+  if (!args.project) throw new Error("--mode is required when --project is not provided.");
   const project = artifactPaths(args.project).project;
-  return fs.existsSync(project) ? readJson(project).mode || "unspecified" : "unspecified";
+  if (!fs.existsSync(project)) throw new Error(`--mode is required because project metadata is missing: ${project}`);
+  return assertMode(readJson(project).mode);
 }
 
 export function runCompareRecon(args) {
+  if (!args.project && !args.out) throw new Error("--project is required when using the default acceptance report output.");
+  const mode = resolvedMode(args);
   const original = readOptionalJson(args.original);
   const clone = readOptionalJson(args.clone);
   const visualDiff = readOptionalJson(args.visualDiff);
@@ -256,7 +268,7 @@ export function runCompareRecon(args) {
   const output = defaultOutput(args);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(output, buildAcceptanceReport({
-    mode: inferredMode(args), original, clone, visualDiff, originalRoutes, cloneRoutes, originalInteractions, cloneInteractions,
+    mode, original, clone, visualDiff, originalRoutes, cloneRoutes, originalInteractions, cloneInteractions,
     files: {
       original: args.original, clone: args.clone, visualDiff: args.visualDiff, originalRoutes: args.originalRoutes,
       cloneRoutes: args.cloneRoutes, originalInteractions: args.originalInteractions, cloneInteractions: args.cloneInteractions,
