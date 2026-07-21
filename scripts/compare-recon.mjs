@@ -98,11 +98,24 @@ function visualAssessment(visualDiff) {
 function routeAssessment(originalRoutes, cloneRoutes) {
   const hasRouteEvidence = (evidence) => [evidence?.routes, evidence?.skipped, evidence?.failed]
     .some((records) => Array.isArray(records) && records.length > 0);
-  if (!hasRouteEvidence(originalRoutes) && !hasRouteEvidence(cloneRoutes)) {
+  const hasOriginal = hasRouteEvidence(originalRoutes);
+  const hasClone = hasRouteEvidence(cloneRoutes);
+  if (!hasOriginal && !hasClone) {
     return { status: "not-run", original: [], clone: [], missing: [], failed: [], coverage: "n/a" };
   }
   const original = originalRoutes?.routes || [];
   const clone = cloneRoutes?.routes || [];
+  if (!hasOriginal || !hasClone) {
+    return {
+      status: "fail",
+      reason: "Incomplete route baseline: meaningful evidence is required for both original and clone.",
+      original,
+      clone,
+      missing: [],
+      failed: [],
+      coverage: "n/a",
+    };
+  }
   const cloneByPath = new Map(clone.map((route) => [routePath(route.url), route]));
   const required = original.filter((route) => route.required !== false);
   const missing = required.filter((route) => !cloneByPath.has(routePath(route.url)));
@@ -133,7 +146,9 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
     evidence?.discovered?.interactive,
     evidence?.discovered?.canvases,
   ].some((records) => Array.isArray(records) && records.length > 0);
-  if (!hasInteractionEvidence(originalInteractions) && !hasInteractionEvidence(cloneInteractions)) {
+  const hasOriginal = hasInteractionEvidence(originalInteractions);
+  const hasClone = hasInteractionEvidence(cloneInteractions);
+  if (!hasOriginal && !hasClone) {
     return { status: "not-run" };
   }
   const originalChanged = changedActions(originalInteractions);
@@ -142,6 +157,18 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
   const cloneCanvas = cloneInteractions?.discovered?.canvases?.length || 0;
   const originalInteractive = originalInteractions?.discovered?.interactive?.length || 0;
   const cloneInteractive = cloneInteractions?.discovered?.interactive?.length || 0;
+  if (!hasOriginal || !hasClone) {
+    return {
+      status: "fail",
+      reason: "Incomplete interaction baseline: meaningful evidence is required for both original and clone.",
+      originalChanged,
+      cloneChanged,
+      originalCanvas,
+      cloneCanvas,
+      originalInteractive,
+      cloneInteractive,
+    };
+  }
   return {
     status: originalChanged === cloneChanged
       && originalCanvas === cloneCanvas
@@ -212,8 +239,8 @@ export function buildAcceptanceReport({ mode = "unspecified", original = null, c
 |---|---|---|
 | Recon capture | ${recon.status} | ${recon.status === "not-run" ? "Original and clone recon evidence was not both provided." : `${recon.originalCaptures} original / ${recon.cloneCaptures} clone captures`} |
 | Visual comparison | ${visual.status} | ${visual.reason || "Visual comparison was not run."} |
-| Route coverage | ${routes.status} | ${routes.status === "not-run" ? "Route evidence was not both provided." : `${routeCoverage} required-route coverage`} |
-| Interaction evidence | ${interactions.status} | ${interactions.status === "not-run" ? "Interaction evidence was not both provided." : `${interactions.cloneChanged}/${interactions.originalChanged} changed actions`} |
+| Route coverage | ${routes.status} | ${routes.status === "not-run" ? "Route evidence was not both provided." : routes.reason || `${routeCoverage} required-route coverage`} |
+| Interaction evidence | ${interactions.status} | ${interactions.status === "not-run" ? "Interaction evidence was not both provided." : interactions.reason || `${interactions.cloneChanged}/${interactions.originalChanged} changed actions`} |
 | Content replacement | ${content.status} | Subjective content checks require review. |
 | Legal and asset rights | ${legal.status} | Subjective legal and licensing checks require review. |
 | Brand replacement | ${brand.status} | ${brand.status === "not-applicable" ? "Faithful migration does not require brand replacement." : "Brand changes require review."} |

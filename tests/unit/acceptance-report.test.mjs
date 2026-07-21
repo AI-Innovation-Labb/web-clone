@@ -60,7 +60,7 @@ test("acceptance report fails dimension mismatches and missing required routes",
       error: "PNG dimensions must match",
     },
     originalRoutes: { routes: [{ url: "https://original.test/contact", status: 200 }] },
-    cloneRoutes: { routes: [] },
+    cloneRoutes: { routes: [{ url: "https://clone.test/other", status: 200 }] },
   });
 
   assert.match(markdown, /- Status: fail/);
@@ -146,4 +146,46 @@ test("empty interaction placeholders are not-run and cannot complete the accepta
 
   assert.match(markdown, /- Status: not-run/);
   assert.match(markdown, /\| Interaction evidence \| not-run \|/);
+});
+
+test("asymmetric route evidence fails with an explicit incomplete baseline", () => {
+  const routeEvidence = { routes: [{ url: "https://example.test/products", status: 200 }] };
+  const cases = [
+    { cloneRoutes: routeEvidence },
+    { originalRoutes: { routes: [] }, cloneRoutes: routeEvidence },
+    { originalRoutes: routeEvidence },
+    { originalRoutes: routeEvidence, cloneRoutes: { routes: [] } },
+  ];
+
+  for (const evidence of cases) {
+    const markdown = buildAcceptanceReport({
+      mode: "faithful-migration",
+      visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+      ...evidence,
+    });
+
+    assert.match(markdown, /- Status: fail/);
+    assert.match(markdown, /\| Route coverage \| fail \| Incomplete route baseline:/);
+  }
+});
+
+test("asymmetric interaction evidence fails with an explicit incomplete baseline", () => {
+  const interactionEvidence = { actions: [{ changed: false }] };
+  const cases = [
+    { cloneInteractions: interactionEvidence },
+    { originalInteractions: {}, cloneInteractions: interactionEvidence },
+    { originalInteractions: interactionEvidence },
+    { originalInteractions: interactionEvidence, cloneInteractions: {} },
+  ];
+
+  for (const evidence of cases) {
+    const markdown = buildAcceptanceReport({
+      mode: "faithful-migration",
+      visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+      ...evidence,
+    });
+
+    assert.match(markdown, /- Status: fail/);
+    assert.match(markdown, /\| Interaction evidence \| fail \| Incomplete interaction baseline:/);
+  }
 });
