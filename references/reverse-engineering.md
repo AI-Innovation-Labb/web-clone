@@ -30,5 +30,5 @@
 - **本站特有的数学（求交公式/魔数）迁移时要重写**：解析"圆球"求交换成别的形状就得换公式（或才真需要 SDF/ray-marching）；折射率、菲涅尔系数、吸收等手调魔数换材质要重调。
 
 ## 验证（硬要求）
-起本地服务器 → 浏览器打开 → 抓 console（不能有 JS/WebGL 编译错误）→ 截图对照原站。
-诚实记录验证不了的部分：例如 Playwright 合成 PointerEvent `isTrusted=false` 触发不了拖拽命中逻辑——**如实写进 NOTES，别伪造"拖动成功"**。物理类站可用"两次加载初始状态不同"间接证明引擎在跑。
+起本地服务器 → 浏览器打开 → 抓 console（不能有 JS/WebGL 编译错误）→ 在相同视口、滚动位置、动效阶段和输入状态下截图对照原站。
+把原始证据、RAW REPLAY 和逐帧结果存入 `<project>/docs/web-clone/baseline/`。诚实记录验证不了的部分：例如 Playwright 合成 PointerEvent `isTrusted=false` 触发不了拖拽命中逻辑——**如实写进 `acceptance-report.md` 并标 `blocked` 或 `approximate`，别伪造“拖动成功”**。物理类站可用不同时间点的确定性状态证据证明引擎在运行，但随机差异本身不证明行为精确。

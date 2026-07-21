@@ -61,8 +61,8 @@ web-clone 第一动作永远是"去 GitHub / source-map 找真源码"。但**特
 - 需要运行时帧捕获、逐帧比对、shader/uniform 级别的抠取；
 - 想要"先 baseline 复现、再独立工程化"的完整带闸流程。
 
-委托产物（最小可复现的 baseline + 证据包）拿回来后，**再并入 `~/projects/website-clones/<站名>-clone/`**，
-按 web-clone 的产物规范补 NOTES/TEARDOWN，并继续走 Step 5 验证 + Step 6 替换。
+委托产物（最小可复现的 baseline + 证据包）拿回来后，**并入 `<project>/docs/web-clone/baseline/`**，
+按 web-clone 的产物规范补 `teardown.md` 和 `acceptance-report.md`，再继续验证和品牌/内容替换。
 
 没装它也不影响：上面四节的纪律本身就能照着做，web-shader-extractor 只是把第四节的捕获机器做成了现成工具。
 
@@ -70,4 +70,4 @@ web-clone 第一动作永远是"去 GitHub / source-map 找真源码"。但**特
 
 - TEARDOWN.md 的"A. 真实技术拆解"每条加证据标签（`SOURCE`/`PARTIAL`/`GUESS`）。
 - "B. 二手分析校验表"本来就是在抓 GUESS 冒充 SOURCE，口径一致。
-- baseline 复现物建议留在 `<站名>-clone/RECON/baseline/`，和原始截图一起作为"验证过"的铁证。
+- baseline 复现物建议留在 `<project>/docs/web-clone/baseline/`，和原始截图一起作为验证证据。

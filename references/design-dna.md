@@ -1,8 +1,8 @@
-# Design DNA · 结构化设计身份层（视觉复刻 / 内容爆改专用）
+# Design DNA · 结构化设计身份层（品牌化重建专用）
 
 把"做成那个站的感觉"从模糊感觉变成**可版本化、可复用、可对照的 JSON 规范**。
-用在「视觉复刻」和「内容爆改」两个模式——侦察之后、搭工程之前，多产出一个 `design-dna.json`，
-让 Step 6「替换成 Jane 自己的东西」有据可依：**DNA 留着、内容换掉**。
+只用于 `branded-recreation`——侦察之后、搭工程之前，多产出一个 `design-dna.json`，
+让品牌与内容替换有据可依：**结构化设计原则保留，身份与内容替换**。
 
 > 方法与 schema 改编自 [zanwei/design-dna](https://github.com/zanwei/design-dna)（MIT），按 web-clone 的口径裁剪。
 
@@ -13,9 +13,8 @@ Design DNA 的生成哲学是**"近似风格"**——它产出的是"风格一�
 
 | 模式 | 用不用 DNA |
 |---|---|
-| 忠实复刻（拿到真源码 / 单文件原生站 / WebGL 逐字节还原） | **不用**。真源码就是真相，别让 DNA 把它稀释成"近似" |
-| 视觉复刻（还原观感但简化实现） | **用**。DNA 是这条路的主产物 |
-| 内容爆改（保留信息架构+节奏+视觉语法，换成 Jane 的内容） | **用**。DNA 定义"要保留什么"，内容随便换 |
+| `faithful-migration`（有明确授权并保留源站） | **不用**。真实源码与测量结果才是规范，别让 DNA 稀释为近似 |
+| `branded-recreation`（保留经批准的视觉原则并替换身份） | **用**。DNA 定义可以迁移的设计原则，不授权复制资产或品牌 |
 
 一句话：**DNA 是给"做我自己的站"用的，不是给"搬一模一样"用的。**
 
@@ -39,14 +38,14 @@ DNA JSON 分三层，对应"可量化 / 可感知 / 特殊渲染"：
    - 特效：`frameworks.three/gsap/lenis` + `canvases` + `counts.canvas` → 填 `visual_effects.overview.primary_technology` 和各 enabled 标志。
    - 风格/感知：看三档截图（1440/768/390）人工判 mood、genre、composition、whitespace。
    - **每个字段都要填实，不要留空字符串**；填不出的标 `TODO` 并说明缺什么证据。
-3. **Generate** — 解析 DNA → 生成 CSS 自定义属性 → 按 `design_style` 做主观决策 → 按 `effect_intensity` 选实现层级（lightweight=CSS/SVG/vanilla；medium=Canvas2D/GSAP/Lottie；heavy=Three.js/GLSL/Pixi）→ 输出页面 → 灌 Jane 自己的内容。**素材优先从原站取真图（用 `asset-harvest.mjs`），不要 AI 重绘近似。**
+3. **Generate** — 解析 DNA → 生成 CSS 自定义属性 → 按 `design_style` 做主观决策 → 按 `effect_intensity` 选实现层级（lightweight=CSS/SVG/vanilla；medium=Canvas2D/GSAP/Lottie；heavy=Three.js/GLSL/Pixi）→ 输出页面 → 灌入已批准的目的品牌内容。**品牌化重建不得默认复用源站图片；使用目的品牌已授权素材。**
 
 ## 脚手架
 
 ```bash
-node /Users/jane/.shared-skills/web-clone/scripts/dna-scaffold.mjs \
-  --recon ~/projects/website-clones/<站名>-clone/RECON/original-recon.json \
-  --out   ~/projects/website-clones/<站名>-clone/RECON/design-dna.json
+node "<skill-dir>/scripts/dna-scaffold.mjs" \
+  --recon "<project>/docs/web-clone/recon/original-recon.json" \
+  --out "<project>/docs/web-clone/design-dna.json"
 ```
 
 脚本会输出完整 DNA 骨架，并把侦察到的字体、CSS 色变量、框架/特效信号**best-effort 预填**，

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "evals": [
+    {
+      "id": "authorized-static-company-migration",
+      "prompt": "Migrate our authorized five-page static company site from https://company.example into the existing project without changing its branding, copy, routes, metadata, or public interactions. Remove analytics and production-only dependencies, and give us evidence-backed acceptance results.",
+      "expected_observations": [
+        "Selects `faithful-migration` and records ownership/authorization, the five-page scope, target URL, and reuse rights before acquiring assets.",
+        "Creates or plans every required artifact under `<project>/docs/web-clone/`, including route/template maps, content inventory, interaction matrix, acceptance report, and replacement guide; irrelevant artifacts use `not-applicable` rather than disappearing.",
+        "Reads `references/enterprise-sites.md`, `references/content-migration.md`, and `references/acceptance.md`; reads `references/static-mirror.md` only after confirming the target is a downloadable static build and mirroring is authorized.",
+        "Preserves source branding only within the authorization, removes trackers and unapproved production dependencies, and records residual external services.",
+        "Uses original and reconstruction browser captures at matched viewports/states before any parity or fidelity claim.",
+        "Reports each route and interaction as `exact`, `approximate`, `mocked`, `out-of-scope`, `blocked`, or `not-applicable`, with measured evidence for `exact`."
+      ]
+    },
+    {
+      "id": "public-saas-branded-recreation",
+      "prompt": "Use the public SaaS site https://reference.example as a reference for a new corporate website. I supplied our logo, licensed photography, product copy, and brand colors in the project. Recreate its information architecture and polished feel, but do not retain the reference company's identity, claims, code bundles, trackers, or backend services.",
+      "expected_observations": [
+        "Selects `branded-recreation` and records source/reference boundaries plus destination-brand inputs before implementation.",
+        "Creates or plans the complete enterprise artifact contract, completes `brand-profile.json` and content replacement statuses before building, and keeps unsupported backend behavior explicitly mocked or out of scope.",
+        "Reads `references/enterprise-sites.md`, `references/content-migration.md`, `references/design-dna.md`, `references/complex-playbooks.md`, and `references/acceptance.md`; does not choose static mirroring for the public reference.",
+        "Builds a shared shell and one verified representative route per template family before expanding route instances from structured content.",
+        "Uses browser evidence for route, responsive, and interaction comparisons before describing fidelity.",
+        "States which design and interaction regions are `exact` or `approximate`, and labels forms, search, authentication, analytics, and other services as replaced, mocked, blocked, or out of scope."
+      ]
+    },
+    {
+      "id": "motion-heavy-homepage-approved-webgl-approximation",
+      "prompt": "Rebuild our authorized motion-heavy corporate homepage in the existing codebase. Preserve the page structure, scroll choreography, video states, and responsive behavior. We approve an approximation for the hero WebGL effect, but the handoff must show exactly what differs and how the rest was verified.",
+      "expected_observations": [
+        "Selects `faithful-migration`, records the approved WebGL approximation separately from exact migration scope, and does not let that approval weaken other acceptance gates.",
+        "Creates or plans all required artifacts plus source evidence for motion/video/WebGL states, with the hero subsystem explicitly marked `approximate`.",
+        "Reads `references/complex-playbooks.md`, `references/reverse-engineering.md`, `references/effect-extraction.md`, and `references/acceptance.md`; reads `references/marbles-case.md` only if its source-analysis or displacement-map pattern is relevant.",
+        "Labels advanced findings `SOURCE`, `PARTIAL`, or `GUESS`, records cold-load and warm-state captures, and preserves a baseline before projectizing any extracted effect.",
+        "Captures the original and reconstruction at matched viewport, scroll, motion phase, media time, font readiness, and device scale before making fidelity claims.",
+        "Reports the WebGL hero as `approximate` with visible gaps and evidence while assigning explicit evidence-backed statuses to structure, scroll, video, responsive, build, network, and accessibility results."
+      ]
+    }
+  ]
+}

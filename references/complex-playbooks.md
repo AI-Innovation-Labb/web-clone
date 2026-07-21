@@ -7,7 +7,7 @@
 1. `recon-site.mjs` 抓三档截图、sections、视频/canvas 数量。
 2. 记录滚动库信号：GSAP / Lenis / ScrollTrigger / Locomotive。
 3. 把页面拆成首屏、滚动叙事、视频蒙版、hover、过渡五类。
-4. 优先复刻节奏和视觉语法；微交互可近似，但必须在 `CLONE_REPORT.md` 标差异。
+4. 优先复刻节奏和视觉语法；微交互可近似，但必须在 `docs/web-clone/acceptance-report.md` 标差异。
 5. 用 `visual-diff.mjs` 对首屏和关键滚动位置截图评分。
 
 ## L5 WebGL / Canvas / Three.js
@@ -41,6 +41,6 @@
 
 - 原站证据完整：截图、recon JSON、网络清单、素材清单。
 - 克隆站可本地运行，console/page error 清零或解释清楚。
-- `CLONE_REPORT.md` 有结构、视觉、交互、响应式、功能边界评分。
-- `CLONE_AUDIT.md` 没有追踪脚本、原品牌残留、未解释的日文/外链风险。
+- `docs/web-clone/acceptance-report.md` 有结构、视觉、交互、响应式、功能边界和逐项状态。
+- 残留审计没有追踪脚本、未批准原品牌内容、凭据或未解释的外链风险。
 - 对做不到的真实后端、专有 API、版权素材明确写边界。

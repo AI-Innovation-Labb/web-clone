@@ -16,9 +16,9 @@
 
 ## 一键脚本
 ```bash
-node /Users/jane/.shared-skills/web-clone/scripts/mirror-site.mjs \
+node "<skill-dir>/scripts/mirror-site.mjs" \
   --url https://<站>/ \
-  --out ~/projects/website-clones/<站名>-clone
+  --out "<project>/mirror"
 ```
 产物：
 - `<out>/site/…`：镜像的**同源**资产（保留路径；目录 URL 存 `index.html`）
@@ -59,14 +59,16 @@ node /Users/jane/.shared-skills/web-clone/scripts/mirror-site.mjs \
 
 ## 服务 + 验证
 ```bash
-cd ~/projects/website-clones/<站名>-clone/site
+cd "<project>/mirror/site"
 python3 -m http.server 8124      # 必须从 site/ 作 web 根，根相对路径(/_astro /models …)才解析
 ```
 然后按 SKILL.md Step 5：浏览器 0 console error + `visual-diff.mjs` 像素对照原站。重 WebGL 站记得**滚动到各段截图**对照（静态全页截图抓不到滚动触发的 GL 帧）。
 
-## worked example：oryzo.ai（Lusion，L6）
+## 历史示例：oryzo.ai（Lusion，L6）
+
+以下是上游方法记录中的历史观察，不是本仓库自动化测试结果；新的精确声明必须重新捕获和测量：
 - 135 个同源资产（HTML+bundle+CSS + 25×`.buf` 几何/相机动画 + 2×`.sog` 高斯泼溅 + 排序 wasm + `.riv` + MSDF + 字体 + 80+ 图）
 - 唯一改写：Typekit `@import`→本地自托管 halyard + 删 cloudflare beacon
 - 结果：`scrollHeight` 精确一致、**0 console error**、hero 像素 diff **36/1.3M（5/5）**
 - 留在线：Vimeo 画廊视频 + unpkg Rive wasm（非核心）
-- 完整记录：`~/projects/website-clones/oryzo-clone/`（NOTES.md + TEARDOWN.md）
+- 新任务应把镜像清单、网络证据和测量结果存入 `<project>/docs/web-clone/`，不得依赖历史本地记录。
