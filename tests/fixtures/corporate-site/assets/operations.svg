@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title desc">
+  <title id="title">Northstar operations dashboard</title>
+  <desc id="desc">A local illustration of three connected production stations.</desc>
+  <rect width="720" height="360" fill="#e8f4fa"/>
+  <path d="M130 180H590M210 110V250M360 90V270M510 110V250" stroke="#0b5fa5" stroke-width="12" fill="none"/>
+  <circle cx="210" cy="110" r="34" fill="#102235"/><circle cx="360" cy="90" r="34" fill="#102235"/><circle cx="510" cy="110" r="34" fill="#102235"/>
+  <rect x="165" y="250" width="90" height="44" rx="4" fill="#0b5fa5"/><rect x="315" y="270" width="90" height="44" rx="4" fill="#0b5fa5"/><rect x="465" y="250" width="90" height="44" rx="4" fill="#0b5fa5"/>
+</svg>

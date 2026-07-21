@@ -124,7 +124,7 @@ export function buildTemplateMap(routes = []) {
   for (const route of routes) {
     const pageType = route.pageType || classifyPageType(route);
     const family = route.templateFamily || templateFamily(pageType);
-    if (!templates.has(family)) templates.set(family, { family, pageTypes: [], routes: [] });
+    if (!templates.has(family)) templates.set(family, { id: family, family, pageTypes: [], routes: [] });
     const template = templates.get(family);
     if (!template.pageTypes.includes(pageType)) template.pageTypes.push(pageType);
     template.routes.push(route.url);

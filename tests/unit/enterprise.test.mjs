@@ -22,6 +22,7 @@ test("groups detail routes into reusable template families", () => {
     { url: "https://x.test/products/a", pageType: "product-detail", templateFamily: "product-detail" },
     { url: "https://x.test/products/b", pageType: "product-detail", templateFamily: "product-detail" }
   ]);
+  assert.equal(map.templates[0].id, "product-detail");
   assert.equal(map.templates[0].routes.length, 2);
 });
 
