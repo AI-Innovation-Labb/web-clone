@@ -17,6 +17,10 @@ Reconstruct enterprise websites from observable evidence. Preserve the destinati
 4. Do not make an exact, parity, pixel-faithful, or complete claim until the original and reconstruction have browser captures at matched dimensions and states. Without browser access, stop fidelity assessment and report the setup gap.
 5. Preserve an existing stack unless replacement is part of the request. Otherwise choose the smallest maintainable stack that reproduces observed behavior.
 
+## Response Contract
+
+In every implementation plan, blocked response, and final handoff, state the selected mode, authority basis, scope, and reuse rights; name the routed references read and why any conditional reference was not read; enumerate the complete Required Artifacts set with `not-applicable` entries retained; and partition planned or delivered work into `exact`, `approximate`, `mocked`, `out-of-scope`, `blocked`, or `not-applicable`. Read [acceptance.md](references/acceptance.md) while planning evidence gates, not only during final QA. Do not read [static-mirror.md](references/static-mirror.md) merely because a site is described as static: first confirm that the deployed build is fully downloadable and that authorization includes mirroring. For a multi-page build, state the shared-shell, one-verified-representative-route-per-template-family, then structured-route-expansion order. For advanced effects, also expose `SOURCE`, `PARTIAL`, and `GUESS` findings and the visible or evidentiary gaps behind every approximation.
+
 ## Portable Invocation
 
 Locate this installed `SKILL.md`, then set its containing directory explicitly. Never assume the current working directory is the skill directory.

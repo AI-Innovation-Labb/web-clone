@@ -79,7 +79,9 @@ function parseArguments(args) {
 
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--project") {
-      projectDir = args[index + 1];
+      const value = args[index + 1];
+      if (!value || value.startsWith("--")) throw new Error("--project requires a directory.");
+      projectDir = value;
       index += 1;
     } else if (args[index] === "--json") {
       json = true;

@@ -29,3 +29,14 @@ test("preflight CLI emits JSON and exits nonzero when the project directory is u
   assert.equal(report.projectDir, missingProject);
   assert.equal(report.checks.project.ok, false);
 });
+
+test("preflight CLI rejects an option token as the --project value", () => {
+  const result = spawnSync(process.execPath, ["scripts/preflight.mjs", "--project", "--json"], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /--project requires a directory/i);
+});
