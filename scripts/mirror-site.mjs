@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// mirror-site.mjs — 把"静态构建站"(Astro / Vite SSG / Hugo 等)的部署资产整套镜像下来，做 1:1 忠实复刻。
-// 原理: 这类站的"真源码"不在 GitHub，但部署出来的静态资产(HTML + bundle + CSS + 运行时 fetch 的
-//       .sog/.buf/.wasm/.riv/字体/图)就是真相。用真浏览器全程滚动一遍捕获每一个真实请求，按路径镜像同源资产。
+// mirror-site.mjs — 在明确授权下镜像静态构建站的已部署同源资产。
+// 浏览器捕获发现滚动时加载的资产；精确或等效声明仍须经过 measured browser acceptance。
 // 用法:
 //   node scripts/mirror-site.mjs --url <URL> --out <dir> [--scroll-step 700] [--settle 2500] [--max-ms 90000]
 // 产物:
@@ -14,6 +13,7 @@
 //       完整配方见 references/static-mirror.md。
 
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
+import { fetchRobotsPolicy } from "./lib/robots-policy.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -32,12 +32,13 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.log(`mirror-site.mjs — 静态构建站全量资产镜像(1:1 忠实复刻)
+  console.log(`mirror-site.mjs — 授权的静态资产镜像 (authorized static asset mirror)
 
   node scripts/mirror-site.mjs --url <URL> --out <dir> [--scroll-step 700] [--settle 2500] [--max-ms 90000]
 
 适用: Astro / Vite SSG / Hugo / 任何把客户端运行时输出成可下载静态资产的站(含 WebGL/Canvas 重前端)。
 不适用: 真·服务端渲染/数据驱动 SPA(需 network-capture.mjs 做 API 替身)。
+边界: 镜像不证明运行时精确或等效；此类声明必须通过 measured browser acceptance（浏览器验收）。
 配方与后续改写步骤(自托管字体/删追踪/服务) → references/static-mirror.md`);
 }
 
@@ -54,6 +55,15 @@ const args = parseArgs(process.argv.slice(2));
 if (args.help || !args.url || !args.out) {
   usage();
   process.exit(args.help ? 0 : 1);
+}
+
+const outRoot = path.resolve(args.out);
+fs.mkdirSync(outRoot, { recursive: true });
+const policy = await fetchRobotsPolicy(args.url);
+if (!policy.allowed) {
+  fs.writeFileSync(path.join(outRoot, "mirror-manifest.json"), `${JSON.stringify({ status: "blocked", policy, requests: [], downloads: [] }, null, 2)}\n`);
+  console.error(`mirror-site blocked: ${policy.reason}`);
+  process.exit(1);
 }
 
 const origin = new URL(args.url).origin;
@@ -108,8 +118,12 @@ for (const r of ownUrls) {
 // 第三方 + webfont 提示
 const thirdHosts = [...new Set(all.filter((r) => !r.url.startsWith(origin)).map((r) => { try { return new URL(r.url).host; } catch { return r.url; } }))];
 const webfontCss = all.map((r) => r.url).filter((u) => /use\.typekit\.net\/[a-z0-9]+\.css|fonts\.googleapis\.com\/css/i.test(u));
-const outRoot = path.resolve(args.out);
-fs.writeFileSync(path.join(outRoot, "mirror-manifest.json"), JSON.stringify(all, null, 2));
+fs.writeFileSync(path.join(outRoot, "mirror-manifest.json"), `${JSON.stringify({
+  status: failed.length ? "partial" : "complete",
+  policy,
+  requests: all,
+  downloads: { succeeded: ok, failed },
+}, null, 2)}\n`);
 fs.writeFileSync(path.join(outRoot, "own-asset-urls.txt"), ownUrls.map((r) => urlToLocalPath(r.url, origin)).sort().join("\n") + "\n");
 fs.writeFileSync(path.join(outRoot, "third-party.json"), JSON.stringify({ hosts: thirdHosts, webfont_css_to_selfhost: webfontCss }, null, 2));
 

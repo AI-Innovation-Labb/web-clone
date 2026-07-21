@@ -95,7 +95,8 @@ test("compare-recon CLI validates explicit modes and only infers a valid project
   const inferred = spawnSync(process.execPath, [compareRecon, "--project", project], { encoding: "utf8" });
 
   assert.equal(inferred.status, 0, inferred.stderr);
-  assert.equal(fs.existsSync(path.join(artifactDir, "acceptance-report.md")), true);
+  assert.equal(fs.existsSync(path.join(artifactDir, "automated-evidence.md")), true);
+  assert.equal(fs.existsSync(path.join(artifactDir, "acceptance-report.md")), false);
 });
 
 test("interaction evidence fails when the visible target count diverges", () => {
@@ -212,4 +213,111 @@ test("attempted routes without successful comparable baselines fail acceptance",
     assert.match(markdown, /- Status: fail/);
     assert.match(markdown, /\| Route coverage \| fail \| No successful route baseline:/);
   }
+});
+
+test("reviewer composite case cannot pass with absent recon, a failed source route, and different actions", () => {
+  const markdown = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: {
+      tolerances: { maxDiffPixelRatio: 0.02, minSsim: 0.98 },
+      viewports: [{ viewport: { width: 1440, height: 900 }, diffPixelRatio: 0, ssim: 1 }],
+    },
+    originalRoutes: { routes: [{ url: "https://original.test/private", status: 500, inScope: true, captureStatus: "failed" }] },
+    cloneRoutes: { routes: [{ url: "https://clone.test/private", status: 200, inScope: true, captureStatus: "captured" }] },
+    originalInteractions: {
+      actions: [{ route: "/", type: "click", selector: "#menu", target: "Menu", changed: true, outcome: { state: "open" } }],
+    },
+    cloneInteractions: {
+      actions: [{ route: "/", type: "click", selector: "#search", target: "Search", changed: true, outcome: { state: "closed" } }],
+    },
+  });
+
+  assert.match(markdown, /Automated gate status: fail/);
+  assert.match(markdown, /Recon capture \| not-run/);
+  assert.match(markdown, /Route coverage \| fail/);
+  assert.match(markdown, /Interaction evidence \| fail/);
+});
+
+test("recon pairs stable capture identities and requires every declared viewport", () => {
+  const base = {
+    route: "/products/widget",
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+    scroll: { x: 0, y: 0 },
+    state: "menu-closed",
+    motionPhase: "warm",
+    mediaTime: null,
+  };
+  const mismatch = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [base] },
+    clone: { requiredViewports: [{ width: 1440, height: 900 }], captures: [{ ...base, state: "menu-open" }] },
+  });
+  const missingRequired = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { requiredViewports: [{ width: 1440, height: 900 }, { width: 390, height: 844 }], captures: [base] },
+    clone: { requiredViewports: [{ width: 1440, height: 900 }, { width: 390, height: 844 }], captures: [base] },
+  });
+
+  assert.match(mismatch, /Recon capture \| fail \|.*capture-state identities/i);
+  assert.match(missingRequired, /Recon capture \| fail \|.*required viewport/i);
+});
+
+test("visual metrics require source-derived tolerances before receiving a verdict", () => {
+  const withoutTolerance = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: { diffPixelRatio: 0, ssim: 1 },
+  });
+  const withTolerance = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: {
+      diffPixelRatio: 0.01,
+      ssim: 0.99,
+      tolerances: { maxDiffPixelRatio: 0.02, minSsim: 0.98, source: "source-repeat-3" },
+    },
+  });
+
+  assert.match(withoutTolerance, /Visual comparison \| manual-review \|.*tolerance/i);
+  assert.match(withTolerance, /Visual comparison \| pass \|/);
+});
+
+test("compare-recon refuses to overwrite the final acceptance report", (t) => {
+  const project = temporaryProject(t);
+  const finalReport = path.join(project, "docs", "web-clone", "acceptance-report.md");
+  const result = spawnSync(process.execPath, [
+    compareRecon,
+    "--project", project,
+    "--mode", "faithful-migration",
+    "--out", finalReport,
+  ], { encoding: "utf8" });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /acceptance-report\.md.*reserved/i);
+  assert.equal(fs.existsSync(finalReport), false);
+});
+
+test("intermediate automated evidence never reports final pass while manual hard gates remain", () => {
+  const capture = {
+    route: "/",
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+    scroll: { x: 0, y: 0 },
+    state: "default",
+    motionPhase: "warm",
+  };
+  const action = { route: "/", type: "click", selector: "#menu", target: "Menu", outcome: { state: "open" }, changed: true };
+  const markdown = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [capture] },
+    clone: { requiredViewports: [{ width: 1440, height: 900 }], captures: [capture] },
+    visualDiff: { diffPixelRatio: 0, ssim: 1, tolerances: { maxDiffPixelRatio: 0, minSsim: 1, source: "repeat" } },
+    originalRoutes: { routes: [{ url: "https://original.test/", status: 200, inScope: true }] },
+    cloneRoutes: { routes: [{ url: "https://clone.test/", status: 200, inScope: true }] },
+    originalInteractions: { actions: [action] },
+    cloneInteractions: { actions: [action] },
+  });
+
+  assert.match(markdown, /^# Automated Evidence/m);
+  assert.match(markdown, /Automated gate status: manual-review/);
+  assert.doesNotMatch(markdown, /- Status: pass/);
 });

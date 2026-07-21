@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyPageType, templateFamily, buildTemplateMap } from "../../scripts/lib/enterprise.mjs";
+import { classifyPageType, templateFamily, buildContentInventory, buildTemplateMap } from "../../scripts/lib/enterprise.mjs";
 
 test("classifies common corporate routes", () => {
   assert.equal(classifyPageType({ pathname: "/", title: "Acme" }), "home");
@@ -33,6 +33,37 @@ test("uses observable path segments before localized title and heading keywords"
   assert.equal(classifyPageType({ pathname: "/unclassified", title: "Acme" }), "unknown");
 });
 
+test("classifies every advertised English and Chinese enterprise route family path-first", () => {
+  const cases = [
+    ["/", "home"], ["/products", "product-listing"], ["/products/widget", "product-detail"],
+    ["/services", "service-listing"], ["/services/advisory", "service-detail"],
+    ["/news", "article-listing"], ["/news/launch", "article-detail"],
+    ["/case-studies", "case-study-listing"], ["/case-studies/acme", "case-study-detail"],
+    ["/customers", "case-study-listing"], ["/customers/acme", "case-study-detail"],
+    ["/investors", "investor"], ["/ir/reports", "investor"],
+    ["/careers", "careers"], ["/careers/senior-engineer", "job-detail"],
+    ["/industries", "industry-listing"], ["/industries/healthcare", "industry-detail"],
+    ["/resources", "resource-listing"], ["/resources/guide", "resource-detail"],
+    ["/search", "search"], ["/en", "locale-root"], ["/zh-cn", "locale-root"],
+    ["/leadership", "leadership"], ["/locations", "locations"], ["/about", "about"],
+    ["/contact", "contact"], ["/privacy", "legal"],
+    ["/产品", "product-listing"], ["/产品/组件", "product-detail"],
+    ["/服务", "service-listing"], ["/服务/咨询", "service-detail"],
+    ["/新闻", "article-listing"], ["/新闻/发布", "article-detail"],
+    ["/客户案例", "case-study-listing"], ["/客户案例/甲公司", "case-study-detail"],
+    ["/投资者", "investor"], ["/招聘", "careers"], ["/招聘/高级工程师", "job-detail"],
+    ["/行业", "industry-listing"], ["/行业/医疗", "industry-detail"],
+    ["/资源", "resource-listing"], ["/资源/白皮书", "resource-detail"],
+    ["/搜索", "search"], ["/领导团队", "leadership"], ["/办公地点", "locations"],
+    ["/关于我们", "about"], ["/联系我们", "contact"], ["/隐私", "legal"],
+  ];
+  for (const [pathname, expected] of cases) {
+    assert.equal(classifyPageType({ pathname, title: "misleading fallback" }), expected, pathname);
+    assert.equal(templateFamily(expected), expected, expected);
+  }
+  assert.equal(classifyPageType({ pathname: "/something-new", title: "Acme" }), "unknown");
+});
+
 test("builds a content inventory from observable route fields", async () => {
   const { buildContentInventory } = await import("../../scripts/lib/enterprise.mjs");
   const inventory = buildContentInventory([
@@ -50,6 +81,47 @@ test("builds a content inventory from observable route fields", async () => {
   assert.equal(inventory.items.length, 1);
   assert.deepEqual(inventory.items[0].downloads, ["https://x.test/a.pdf"]);
   assert.equal(inventory.items[0].images[0].alt, "A");
+});
+
+test("content inventory retains copy, media, legal, and rights classification when complete", () => {
+  const inventory = buildContentInventory([{
+    url: "https://x.test/privacy",
+    title: "Privacy",
+    h1: ["Privacy"],
+    sections: [{ heading: "Use of data", body: "We use data only as described." }],
+    bodyCopy: ["Effective date: 2026-01-01"],
+    media: [{ src: "/intro.mp4", type: "video/mp4", caption: "Introduction" }],
+    videos: [{ src: "/intro.mp4", transcript: "/intro.txt" }],
+    legalText: "Approved privacy notice",
+    legalLinks: [{ text: "Terms", href: "/terms" }],
+    ownership: "owned",
+    reuseDecision: "reuse",
+  }]);
+
+  assert.equal(inventory.status, "complete");
+  assert.deepEqual(inventory.missingAreas, []);
+  assert.equal(inventory.items[0].sections[0].heading, "Use of data");
+  assert.equal(inventory.items[0].media[0].type, "video/mp4");
+  assert.equal(inventory.items[0].legalText, "Approved privacy notice");
+  assert.equal(inventory.items[0].ownership, "owned");
+  assert.equal(inventory.items[0].reuseDecision, "reuse");
+});
+
+test("content and template inventories are partial when classification or required captures are unresolved", () => {
+  const routes = [{
+    url: "https://x.test/products/a",
+    status: 500,
+    inScope: true,
+    required: true,
+    captureStatus: "failed",
+    reason: "HTTP 500",
+  }];
+  const content = buildContentInventory(routes);
+  const templates = buildTemplateMap(routes);
+
+  assert.equal(content.status, "partial");
+  assert.deepEqual(content.missingAreas.sort(), ["copy", "legal", "media", "ownership-reuse", "required-captures"].sort());
+  assert.equal(templates.status, "partial");
 });
 
 test("enterprise inventory CLI enriches routes and retains skipped records", () => {
@@ -104,6 +176,47 @@ test("enterprise inventory CLI enriches routes and retains skipped records", () 
     assert.equal(templateMap.templates[0].routes.length, 1);
     assert.equal(contentInventory.items[0].url, "https://x.test/products/a");
     assert.equal(fs.existsSync(path.join(artifactRoot, "site-inventory.json")), true);
+  } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true });
+  }
+});
+
+test("enterprise inventory CLI retains failed routes and propagates partial aggregate statuses", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-enterprise-failed-"));
+  const sourceRouteMap = path.join(projectDir, "source-routes.json");
+  const failedRoute = {
+    url: "https://x.test/careers/senior-engineer",
+    status: 500,
+    captureStatus: "failed",
+    reason: "HTTP 500",
+    attemptCount: 2,
+    retryResult: { attempt: 2, status: 500, captureStatus: "failed", reason: "HTTP 500" },
+    inScope: true,
+    required: true,
+  };
+  fs.writeFileSync(sourceRouteMap, JSON.stringify({
+    status: "partial",
+    label: "original",
+    url: "https://x.test",
+    routes: [failedRoute],
+    failed: [failedRoute],
+    skipped: [],
+  }));
+
+  try {
+    const result = spawnSync(process.execPath, [
+      "scripts/enterprise-inventory.mjs", "--project", projectDir, "--routes", sourceRouteMap,
+    ], { cwd: process.cwd(), encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const root = path.join(projectDir, "docs", "web-clone");
+    for (const name of ["site-inventory.json", "route-map.json", "template-map.json", "content-inventory.json"]) {
+      const artifact = JSON.parse(fs.readFileSync(path.join(root, name), "utf8"));
+      assert.notEqual(artifact.status, "complete", name);
+    }
+    const routeMap = JSON.parse(fs.readFileSync(path.join(root, "route-map.json"), "utf8"));
+    assert.equal(routeMap.routes[0].inScope, true);
+    assert.equal(routeMap.routes[0].captureStatus, "failed");
+    assert.equal(routeMap.failed[0].attemptCount, 2);
   } finally {
     fs.rmSync(projectDir, { recursive: true, force: true });
   }

@@ -49,10 +49,39 @@ test("createArtifactSet preserves a non-empty contract unless force is enabled",
   };
   const result = createArtifactSet(input);
   fs.writeFileSync(path.join(result.root, "project.json"), "preserve me");
+  fs.mkdirSync(path.join(result.root, "screenshots", "old", "nested"), { recursive: true });
+  fs.writeFileSync(path.join(result.root, "screenshots", "old", "nested", "stale.png"), "stale");
+  fs.writeFileSync(path.join(result.root, "unknown-stale.json"), "stale");
 
   assert.throws(() => createArtifactSet(input), /non-empty/i);
   createArtifactSet({ ...input, force: true });
   assert.equal(JSON.parse(fs.readFileSync(path.join(result.root, "project.json"), "utf8")).schemaVersion, 1);
+  assert.equal(fs.existsSync(path.join(result.root, "screenshots", "old", "nested", "stale.png")), false);
+  assert.equal(fs.existsSync(path.join(result.root, "unknown-stale.json")), false);
+});
+
+test("failed forced replacement leaves the existing contract intact", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-artifacts-"));
+  const input = {
+    projectDir,
+    mode: "branded-recreation",
+    urls: ["https://example.com"],
+    stack: "existing",
+  };
+  const first = createArtifactSet(input);
+  fs.writeFileSync(path.join(first.root, "user-evidence.txt"), "preserve me");
+
+  assert.throws(() => createArtifactSet({
+    ...input,
+    force: true,
+    writeFile: (file, content) => {
+      if (file.endsWith("template-map.json")) throw new Error("simulated write failure");
+      fs.writeFileSync(file, content);
+    },
+  }), /simulated write failure/);
+
+  assert.equal(fs.readFileSync(path.join(first.root, "user-evidence.txt"), "utf8"), "preserve me");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(first.root, "project.json"), "utf8")).schemaVersion, 1);
 });
 
 test("createArtifactSet rejects unsupported modes", () => {

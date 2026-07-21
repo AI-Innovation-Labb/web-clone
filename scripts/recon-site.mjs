@@ -28,10 +28,14 @@ function parseArgs(argv) {
     else if (arg === "--url") out.url = argv[++i] || "";
     else if (arg === "--out") out.outDir = argv[++i] || "";
     else if (arg === "--label") out.label = argv[++i] || "site";
-    else if (arg === "--widths") out.widths = (argv[++i] || "").split(",").map((n) => Number(n.trim())).filter(Boolean);
-    else if (arg === "--wait") out.waitMs = Number(argv[++i] || "1200");
+    else if (arg === "--widths") out.widths = (argv[++i] || "").split(",").map((n) => Number(n.trim()));
+    else if (arg === "--wait") out.waitMs = Number(argv[++i]);
     else throw new Error(`Unexpected argument: ${arg}`);
   }
+  if (!out.widths.length || out.widths.some((width) => !Number.isFinite(width) || width <= 0)) {
+    throw new Error("--widths must contain only positive numbers.");
+  }
+  if (!Number.isFinite(out.waitMs) || out.waitMs < 0) throw new Error("--wait must be a non-negative number.");
   return out;
 }
 
@@ -69,6 +73,7 @@ async function collectSignals(page) {
   return page.evaluate(() => {
     const bySelector = (selector) => Array.from(document.querySelectorAll(selector));
     const text = (node) => (node?.textContent || "").trim().replace(/\s+/g, " ");
+    const sourceUrl = (node) => node.currentSrc || node.src || node.getAttribute("src") || "";
     const win = window;
     const scripts = bySelector("script[src]").map((s) => s.src);
     const stylesheets = bySelector("link[rel='stylesheet']").map((s) => s.href);
@@ -100,6 +105,25 @@ async function collectSignals(page) {
         },
       };
     });
+    const bodyCopy = bySelector("main p,article p,section p,main li,article li,section li")
+      .map((node) => text(node)).filter(Boolean).slice(0, 400);
+    const videos = bySelector("video").map((video) => ({
+      src: sourceUrl(video),
+      poster: video.poster || "",
+      controls: video.controls,
+      autoplay: video.autoplay,
+      muted: video.muted,
+      loop: video.loop,
+      sources: Array.from(video.querySelectorAll("source")).map((source) => ({ src: source.src, type: source.type || "" })),
+      tracks: Array.from(video.querySelectorAll("track")).map((track) => ({ src: track.src, kind: track.kind || "", label: track.label || "" })),
+    }));
+    const media = [
+      ...videos.map((video) => ({ type: "video", ...video })),
+      ...bySelector("audio,iframe,object,embed").map((node) => ({ type: node.tagName.toLowerCase(), src: sourceUrl(node) || node.data || "" })),
+    ];
+    const legalLinks = bySelector("a[href]").filter((anchor) => /privacy|terms|legal|cookie|隐私|条款/i.test(`${anchor.href} ${text(anchor)}`))
+      .map((anchor) => ({ text: text(anchor).slice(0, 240), href: anchor.href }));
+    const legalText = legalLinks.map((link) => link.text).filter(Boolean).join("\n");
     const cssVariables = Array.from(document.styleSheets).flatMap((sheet) => {
       try {
         return Array.from(sheet.cssRules || []);
@@ -185,6 +209,11 @@ async function collectSignals(page) {
       scripts: scripts.slice(0, 120),
       stylesheets: stylesheets.slice(0, 80),
       sections,
+      bodyCopy,
+      media,
+      videos,
+      legalText,
+      legalLinks,
       cssVariables,
       fonts: Array.from(document.fonts || []).map((font) => font.family).filter(Boolean).slice(0, 40),
       images,

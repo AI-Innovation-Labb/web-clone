@@ -28,12 +28,16 @@ function parseArgs(argv) {
     else if (arg === "--url") out.url = argv[++i] || "";
     else if (arg === "--out") out.outDir = argv[++i] || "RECON/interactions";
     else if (arg === "--label") out.label = argv[++i] || "site";
-    else if (arg === "--max-clicks") out.maxClicks = Number(argv[++i] || "12");
-    else if (arg === "--max-hovers") out.maxHovers = Number(argv[++i] || "8");
-    else if (arg === "--wait") out.waitMs = Number(argv[++i] || "800");
-    else if (arg === "--width") out.width = Number(argv[++i] || "1440");
+    else if (arg === "--max-clicks") out.maxClicks = Number(argv[++i]);
+    else if (arg === "--max-hovers") out.maxHovers = Number(argv[++i]);
+    else if (arg === "--wait") out.waitMs = Number(argv[++i]);
+    else if (arg === "--width") out.width = Number(argv[++i]);
     else throw new Error(`Unexpected argument: ${arg}`);
   }
+  if (!Number.isInteger(out.maxClicks) || out.maxClicks < 0) throw new Error("--max-clicks must be a non-negative integer.");
+  if (!Number.isInteger(out.maxHovers) || out.maxHovers < 0) throw new Error("--max-hovers must be a non-negative integer.");
+  if (!Number.isFinite(out.waitMs) || out.waitMs < 0) throw new Error("--wait must be a non-negative number.");
+  if (!Number.isFinite(out.width) || out.width <= 0) throw new Error("--width must be a positive number.");
   return out;
 }
 

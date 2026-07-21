@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  bodyCapturePolicy,
+  redactHeaders,
+  sanitizeFixtureBody,
+  safeRequestEvidence,
+} from "../../scripts/network-capture.mjs";
+
+test("redacts credential and session headers regardless of naming variants", () => {
+  const redacted = redactHeaders({
+    authorization: "Bearer secret-token",
+    "proxy-authorization": "Basic c2VjcmV0",
+    cookie: "session=private",
+    "set-cookie": "session=private",
+    "x-csrf-token": "csrf-secret",
+    "x-xsrf-token": "xsrf-secret",
+    "x-api-key": "api-secret",
+    "client-credential": "client-secret",
+    xApiKey: "camel-api-secret",
+    xCsrfToken: "camel-csrf-secret",
+    sessionToken: "camel-session-secret",
+    accept: "application/json",
+  });
+
+  assert.equal(redacted.accept, "application/json");
+  for (const [name, value] of Object.entries(redacted)) {
+    if (name !== "accept") assert.equal(value, "[REDACTED]", name);
+  }
+  assert.doesNotMatch(JSON.stringify(redacted), /secret-token|private|csrf-secret|api-secret|camel-session-secret/);
+});
+
+test("request evidence omits bodies by default and redacts headers", () => {
+  const evidence = safeRequestEvidence({
+    url: () => "https://example.test/public/contact",
+    method: () => "POST",
+    resourceType: () => "fetch",
+    headers: () => ({ cookie: "session=abc", authorization: "Bearer abc" }),
+    postData: () => "email=person@example.com&phone=13800138000&password=hunter2",
+  });
+
+  assert.equal("postData" in evidence, false);
+  assert.equal(evidence.headers.cookie, "[REDACTED]");
+  assert.doesNotMatch(JSON.stringify(evidence), /person@example\.com|13800138000|hunter2|Bearer abc/);
+});
+
+test("body capture requires explicit same-origin public path policy and rejects sessions", () => {
+  const base = {
+    enabled: true,
+    targetUrl: "https://example.test/",
+    url: "https://example.test/public/catalog.json",
+    patterns: ["/public/*"],
+    contentType: "application/json",
+    bytes: 120,
+    maxBytes: 1000,
+    requestHeaders: {},
+  };
+
+  assert.equal(bodyCapturePolicy({ ...base, enabled: false }).allowed, false);
+  assert.equal(bodyCapturePolicy(base).allowed, true);
+  assert.match(bodyCapturePolicy({ ...base, url: "https://api.example.test/public/catalog.json" }).reason, /same-origin/i);
+  assert.match(bodyCapturePolicy({ ...base, url: "https://example.test/private/catalog.json" }).reason, /declared/i);
+  assert.match(bodyCapturePolicy({ ...base, contentType: "application/octet-stream" }).reason, /content type/i);
+  assert.match(bodyCapturePolicy({ ...base, bytes: 1001 }).reason, /size/i);
+  assert.match(bodyCapturePolicy({ ...base, requestHeaders: { cookie: "session=abc" } }).reason, /authenticated|session/i);
+});
+
+test("sanitizes JSON, form, email, phone, password, token, and private API response fields", () => {
+  const json = sanitizeFixtureBody(JSON.stringify({
+    publicName: "Catalog",
+    email: "person@example.com",
+    phone: "+86 138 0013 8000",
+    password: "hunter2",
+    profile: { accessToken: "bearer-private", privateApiKey: "api-private" },
+  }), "application/json");
+  const form = sanitizeFixtureBody(
+    "name=Alice&email=person%40example.com&phone=13800138000&password=hunter2&csrf_token=private",
+    "application/x-www-form-urlencoded",
+  );
+
+  assert.equal(json.safe, true);
+  assert.equal(JSON.parse(json.text).publicName, "Catalog");
+  assert.doesNotMatch(json.text, /person@example\.com|138 0013 8000|hunter2|bearer-private|api-private/);
+  assert.equal(form.safe, true);
+  assert.doesNotMatch(form.text, /person%40example\.com|13800138000|hunter2|private/);
+});

@@ -77,7 +77,9 @@ It does not support bypassing authentication, robots restrictions, payment or an
 ## Development
 
 ```bash
-npm test
+npm test                  # complete unit + integration verification
+npm run test:unit         # focused unit suite
+npm run test:integration  # deterministic browser workflow
 ```
 
 The repository's own browser and test byproducts are ignored. Project audit artifacts under `docs/web-clone/` are intentionally not ignored so each destination project can retain the evidence it needs.

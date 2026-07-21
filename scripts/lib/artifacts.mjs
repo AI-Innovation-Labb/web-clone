@@ -111,11 +111,54 @@ function hasExistingContract(root) {
   return fs.readdirSync(root).length > 0;
 }
 
-function writeJson(file, value) {
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+function writeJson(file, value, writeFile) {
+  writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-export function createArtifactSet({ projectDir, mode, urls, stack = "existing", force = false }) {
+function writeContract({ root, mode, urls, stack, writeFile }) {
+  const stagedPaths = artifactPaths(path.join(root, "..", "..", ".."));
+  stagedPaths.root = root;
+  stagedPaths.screenshots = path.join(root, "screenshots");
+  for (const [key, name] of Object.entries(JSON_ARTIFACTS)) stagedPaths[key] = path.join(root, name);
+  for (const [key, name] of Object.entries(MARKDOWN_ARTIFACTS)) stagedPaths[key] = path.join(root, name);
+  fs.mkdirSync(stagedPaths.root, { recursive: true });
+  fs.mkdirSync(stagedPaths.screenshots, { recursive: true });
+  const jsonArtifacts = createJsonArtifacts({
+    mode,
+    urls: [...urls],
+    stack,
+    createdAt: new Date().toISOString(),
+  });
+  const markdownArtifacts = createMarkdownArtifacts(mode);
+  for (const [key, artifact] of Object.entries(jsonArtifacts)) writeJson(stagedPaths[key], artifact, writeFile);
+  for (const [key, artifact] of Object.entries(markdownArtifacts)) writeFile(stagedPaths[key], artifact);
+  return { paths: stagedPaths, project: jsonArtifacts.project };
+}
+
+function replaceContractAtomically(root, stagedRoot) {
+  const backupRoot = `${root}.backup-${process.pid}-${Date.now()}`;
+  let backedUp = false;
+  try {
+    if (fs.existsSync(root)) {
+      fs.renameSync(root, backupRoot);
+      backedUp = true;
+    }
+    fs.renameSync(stagedRoot, root);
+    if (backedUp) fs.rmSync(backupRoot, { recursive: true, force: true });
+  } catch (error) {
+    if (!fs.existsSync(root) && backedUp && fs.existsSync(backupRoot)) fs.renameSync(backupRoot, root);
+    throw error;
+  }
+}
+
+export function createArtifactSet({
+  projectDir,
+  mode,
+  urls,
+  stack = "existing",
+  force = false,
+  writeFile = fs.writeFileSync,
+}) {
   assertMode(mode);
   assertUrls(urls);
 
@@ -124,18 +167,17 @@ export function createArtifactSet({ projectDir, mode, urls, stack = "existing", 
     throw new Error(`Refusing to overwrite non-empty artifact contract: ${paths.root}. Use force to replace it.`);
   }
 
-  fs.mkdirSync(paths.root, { recursive: true });
-  fs.mkdirSync(paths.screenshots, { recursive: true });
-
-  const jsonArtifacts = createJsonArtifacts({
-    mode,
-    urls: [...urls],
-    stack,
-    createdAt: new Date().toISOString(),
-  });
-  const markdownArtifacts = createMarkdownArtifacts(mode);
-  for (const [key, artifact] of Object.entries(jsonArtifacts)) writeJson(paths[key], artifact);
-  for (const [key, artifact] of Object.entries(markdownArtifacts)) fs.writeFileSync(paths[key], artifact);
-
-  return { root: paths.root, project: jsonArtifacts.project, paths };
+  if (force && fs.existsSync(paths.root)) {
+    const stagedRoot = `${paths.root}.staging-${process.pid}-${Date.now()}`;
+    try {
+      const staged = writeContract({ root: stagedRoot, mode, urls, stack, writeFile });
+      replaceContractAtomically(paths.root, stagedRoot);
+      return { root: paths.root, project: staged.project, paths };
+    } catch (error) {
+      fs.rmSync(stagedRoot, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  const created = writeContract({ root: paths.root, mode, urls, stack, writeFile });
+  return { root: paths.root, project: created.project, paths };
 }

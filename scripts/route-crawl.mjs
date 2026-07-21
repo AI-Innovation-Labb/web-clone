@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
+import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
+import { isMain } from "./lib/runtime.mjs";
 
 function usage() {
   console.log(`Usage:
@@ -12,7 +14,7 @@ Crawls same-site internal links, captures a screenshot per route, and writes a r
 `);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const out = {
     url: "",
     outDir: "RECON/routes",
@@ -29,14 +31,44 @@ function parseArgs(argv) {
     else if (arg === "--url") out.url = argv[++i] || "";
     else if (arg === "--out") out.outDir = argv[++i] || "RECON/routes";
     else if (arg === "--label") out.label = argv[++i] || "site";
-    else if (arg === "--max-pages") out.maxPages = Number(argv[++i] || "25");
-    else if (arg === "--max-depth") out.maxDepth = Number(argv[++i] || "2");
-    else if (arg === "--width") out.width = Number(argv[++i] || "1440");
-    else if (arg === "--wait") out.waitMs = Number(argv[++i] || "800");
+    else if (arg === "--max-pages") out.maxPages = Number(argv[++i]);
+    else if (arg === "--max-depth") out.maxDepth = Number(argv[++i]);
+    else if (arg === "--width") out.width = Number(argv[++i]);
+    else if (arg === "--wait") out.waitMs = Number(argv[++i]);
     else if (arg === "--allow-subdomains") out.allowSubdomains = true;
     else throw new Error(`Unexpected argument: ${arg}`);
   }
+  if (!Number.isInteger(out.maxPages) || out.maxPages <= 0) throw new Error("--max-pages must be a positive integer.");
+  if (!Number.isInteger(out.maxDepth) || out.maxDepth < 0) throw new Error("--max-depth must be a non-negative integer.");
+  if (!Number.isFinite(out.width) || out.width <= 0) throw new Error("--width must be a positive number.");
+  if (!Number.isFinite(out.waitMs) || out.waitMs < 0) throw new Error("--wait must be a non-negative number.");
   return out;
+}
+
+export async function captureWithRetry(capture) {
+  let last = { ok: false, status: 0, reason: "Capture failed." };
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      last = await capture(attempt);
+    } catch (error) {
+      last = { ok: false, status: Number(error.status) || 0, reason: error.message };
+    }
+    if (last.ok) {
+      return {
+        ...last,
+        captureStatus: "captured",
+        attemptCount: attempt,
+        reason: "",
+        retryResult: attempt === 2 ? { attempt, status: last.status || 0, captureStatus: "captured", reason: "" } : null,
+      };
+    }
+  }
+  return {
+    ...last,
+    captureStatus: "failed",
+    attemptCount: 2,
+    retryResult: { attempt: 2, status: last.status || 0, captureStatus: "failed", reason: last.reason || "Capture failed." },
+  };
 }
 
 function normalizeUrl(rawUrl, baseUrl) {
@@ -83,10 +115,10 @@ function summarizeMarkdown(result) {
     const pathLabel = `${url.pathname}${url.search}`;
     lines.push(`| ${route.depth} | ${route.status || ""} | ${pathLabel || "/"} | ${route.title.replaceAll("|", "\\|")} | ${route.h1.join(" / ").replaceAll("|", "\\|")} | ${route.linkCount} | ${route.screenshot} |`);
   }
-  if (result.skipped.length) {
+  if (result.failed.length || result.skipped.length) {
     lines.push("");
     lines.push("## Skipped / Failed");
-    for (const item of result.skipped.slice(0, 80)) {
+    for (const item of [...result.failed, ...result.skipped].slice(0, 80)) {
       lines.push(`- ${item.url} · ${item.reason}`);
     }
   }
@@ -96,6 +128,7 @@ function summarizeMarkdown(result) {
 async function collectPage(page) {
   return page.evaluate(() => {
     const text = (node) => (node?.textContent || "").trim().replace(/\s+/g, " ");
+    const sourceUrl = (node) => node.currentSrc || node.src || node.getAttribute("src") || "";
     const links = Array.from(document.querySelectorAll("a[href]")).map((a) => ({
       href: a.href,
       text: text(a).slice(0, 120),
@@ -104,6 +137,35 @@ async function collectPage(page) {
       tag: node.tagName.toLowerCase(),
       text: text(node).slice(0, 160),
     }));
+    const sections = Array.from(document.querySelectorAll("main,article,section,aside,footer")).slice(0, 80).map((node) => ({
+      tag: node.tagName.toLowerCase(),
+      id: node.id || "",
+      heading: text(node.querySelector("h1,h2,h3,h4,h5,h6")).slice(0, 160),
+      body: text(node).slice(0, 4000),
+    }));
+    const bodyCopy = Array.from(document.querySelectorAll("main p,article p,section p,main li,article li,section li"))
+      .map((node) => text(node)).filter(Boolean).slice(0, 400);
+    const videos = Array.from(document.querySelectorAll("video")).map((video) => ({
+      src: sourceUrl(video),
+      poster: video.poster || "",
+      controls: video.controls,
+      autoplay: video.autoplay,
+      muted: video.muted,
+      loop: video.loop,
+      sources: Array.from(video.querySelectorAll("source")).map((source) => ({ src: source.src, type: source.type || "" })),
+      tracks: Array.from(video.querySelectorAll("track")).map((track) => ({ src: track.src, kind: track.kind || "", label: track.label || "" })),
+    }));
+    const media = [
+      ...videos.map((video) => ({ type: "video", ...video })),
+      ...Array.from(document.querySelectorAll("audio,iframe,object,embed")).map((node) => ({
+        type: node.tagName.toLowerCase(),
+        src: sourceUrl(node) || node.data || "",
+      })),
+    ];
+    const legalLinks = Array.from(document.querySelectorAll("a[href]")).filter((anchor) =>
+      /privacy|terms|legal|cookie|隐私|条款/i.test(`${anchor.href} ${text(anchor)}`),
+    ).map((anchor) => ({ text: text(anchor).slice(0, 240), href: anchor.href }));
+    const legalText = legalLinks.map((link) => link.text).filter(Boolean).join("\n");
     const structuredDataTypes = Array.from(document.querySelectorAll("script[type='application/ld+json']")).flatMap((node) => {
       try {
         const value = JSON.parse(node.textContent);
@@ -130,6 +192,12 @@ async function collectPage(page) {
       })),
       images: Array.from(document.images).map((image) => ({ src: image.currentSrc || image.src, alt: image.alt })),
       downloads: Array.from(document.querySelectorAll("a[download],a[href$='.pdf'],a[href$='.doc'],a[href$='.docx']")).map((a) => a.href),
+      sections,
+      bodyCopy,
+      media,
+      videos,
+      legalText,
+      legalLinks,
       h1: Array.from(document.querySelectorAll("h1")).map((node) => text(node)).filter(Boolean).slice(0, 8),
       headings,
       scrollHeight: document.documentElement.scrollHeight,
@@ -145,114 +213,175 @@ async function collectPage(page) {
   });
 }
 
-try {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.help || !args.url) {
-    usage();
-    process.exit(args.help ? 0 : 1);
-  }
+function writeResult(outDir, result) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const jsonFile = path.join(outDir, `${result.label}-route-map.json`);
+  const mdFile = path.join(outDir, `${result.label}-route-map.md`);
+  fs.writeFileSync(jsonFile, `${JSON.stringify(result, null, 2)}\n`);
+  fs.writeFileSync(mdFile, summarizeMarkdown(result));
+  return jsonFile;
+}
 
+export async function runRouteCrawl(args) {
   const startUrl = normalizeUrl(args.url, args.url);
   if (!startUrl) throw new Error(`Invalid URL: ${args.url}`);
-
   const outDir = path.resolve(args.outDir);
   const screenshotsDir = path.join(outDir, "screenshots");
   fs.mkdirSync(screenshotsDir, { recursive: true });
-
-  const { chromium } = loadPlaywright();
-  const browser = await launchChromium(chromium);
-  const page = await browser.newPage({ viewport: { width: args.width, height: 900 }, deviceScaleFactor: 1 });
-
-  const queue = [{ url: startUrl, depth: 0, from: "" }];
-  const seen = new Set();
-  const routes = [];
-  const skipped = [];
-
-  while (queue.length && routes.length < args.maxPages) {
-    const current = queue.shift();
-    if (!current || seen.has(current.url)) continue;
-    seen.add(current.url);
-
-    if (current.depth > args.maxDepth) {
-      skipped.push({ url: current.url, reason: `depth>${args.maxDepth}` });
-      continue;
-    }
-    if (!sameSite(current.url, startUrl, args.allowSubdomains)) {
-      skipped.push({ url: current.url, reason: "external" });
-      continue;
-    }
-
-    const consoleErrors = [];
-    const onConsole = (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text());
-    };
-    page.on("console", onConsole);
-
-    try {
-      const response = await page.goto(current.url, { waitUntil: "domcontentloaded", timeout: 45000 });
-      await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {});
-      if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
-      const data = await collectPage(page);
-      const screenshotName = routeFileName(current.url);
-      const screenshotPath = path.join(screenshotsDir, screenshotName);
-      await page.screenshot({ path: screenshotPath, fullPage: true });
-
-      routes.push({
-        url: current.url,
-        from: current.from,
-        depth: current.depth,
-        status: response?.status() || 0,
-        title: data.title,
-        lang: data.lang,
-        locale: data.locale,
-        metaDescription: data.metaDescription,
-        canonical: data.canonical,
-        inScope: true,
-        robots: data.robots,
-        openGraph: data.openGraph,
-        structuredDataTypes: data.structuredDataTypes,
-        forms: data.forms,
-        images: data.images,
-        downloads: data.downloads,
-        h1: data.h1,
-        headings: data.headings,
-        counts: data.counts,
-        linkCount: data.links.length,
-        screenshot: path.relative(outDir, screenshotPath),
-        consoleErrors,
-      });
-
-      for (const link of data.links) {
-        const nextUrl = normalizeUrl(link.href, current.url);
-        if (!nextUrl || seen.has(nextUrl)) continue;
-        if (!sameSite(nextUrl, startUrl, args.allowSubdomains)) continue;
-        queue.push({ url: nextUrl, depth: current.depth + 1, from: current.url });
-      }
-    } catch (error) {
-      skipped.push({ url: current.url, reason: error.message, inScope: false });
-    } finally {
-      page.off("console", onConsole);
-    }
-  }
-
-  await browser.close();
-
-  const result = {
+  const policy = await fetchRobotsPolicy(startUrl);
+  const baseResult = {
+    schemaVersion: 1,
     label: args.label,
     url: startUrl,
     capturedAt: new Date().toISOString(),
     maxPages: args.maxPages,
     maxDepth: args.maxDepth,
     allowSubdomains: args.allowSubdomains,
+    policy,
+    routes: [],
+    failed: [],
+    skipped: [],
+  };
+  if (!policy.allowed) {
+    const result = { ...baseResult, status: "blocked" };
+    return { status: "blocked", jsonFile: writeResult(outDir, result), result };
+  }
+  const { chromium } = loadPlaywright();
+  const browser = await launchChromium(chromium);
+  const page = await browser.newPage({ viewport: { width: args.width, height: 900 }, deviceScaleFactor: 1 });
+  const queue = [{ url: startUrl, depth: 0, from: "" }];
+  const seen = new Set();
+  const routes = [];
+  const failed = [];
+  const skipped = [];
+  try {
+    while (queue.length && routes.length < args.maxPages) {
+      const current = queue.shift();
+      if (!current || seen.has(current.url)) continue;
+      seen.add(current.url);
+      if (current.depth > args.maxDepth) {
+        skipped.push({ url: current.url, reason: `depth>${args.maxDepth}`, inScope: false, captureStatus: "skipped" });
+        continue;
+      }
+      if (!sameSite(current.url, startUrl, args.allowSubdomains)) {
+        skipped.push({ url: current.url, reason: "external", inScope: false, captureStatus: "skipped" });
+        continue;
+      }
+      const routePolicy = evaluateRobots(policy.content, `${new URL(current.url).pathname}${new URL(current.url).search}`, policy.userAgent);
+      if (!routePolicy.allowed) {
+        skipped.push({ url: current.url, reason: routePolicy.reason, inScope: false, captureStatus: "blocked-by-policy" });
+        continue;
+      }
+      const consoleErrors = [];
+      const onConsole = (message) => {
+        if (message.type() === "error") consoleErrors.push(message.text());
+      };
+      page.on("console", onConsole);
+      try {
+        const captured = await captureWithRetry(async () => {
+          const response = await page.goto(current.url, { waitUntil: "domcontentloaded", timeout: 45000 });
+          const status = response?.status() || 0;
+          if (status < 200 || status >= 400) return { ok: false, status, reason: `HTTP ${status}` };
+          await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {});
+          if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
+          const data = await collectPage(page);
+          const screenshotName = routeFileName(current.url);
+          const screenshotPath = path.join(screenshotsDir, screenshotName);
+          await page.screenshot({ path: screenshotPath, fullPage: true });
+          return { ok: true, status, data, screenshot: path.relative(outDir, screenshotPath) };
+        });
+        if (captured.captureStatus === "failed") {
+          const record = {
+            url: current.url,
+            from: current.from,
+            depth: current.depth,
+            status: captured.status || 0,
+            inScope: true,
+            required: true,
+            captureStatus: "failed",
+            reason: captured.reason,
+            attemptCount: captured.attemptCount,
+            retryResult: captured.retryResult,
+            title: "",
+            h1: [],
+            linkCount: 0,
+            screenshot: "",
+          };
+          routes.push(record);
+          failed.push(record);
+          continue;
+        }
+        const data = captured.data;
+        routes.push({
+          url: current.url,
+          from: current.from,
+          depth: current.depth,
+          status: captured.status,
+          title: data.title,
+          lang: data.lang,
+          locale: data.locale,
+          metaDescription: data.metaDescription,
+          canonical: data.canonical,
+          inScope: true,
+          required: true,
+          captureStatus: "captured",
+          reason: "",
+          attemptCount: captured.attemptCount,
+          retryResult: captured.retryResult,
+          robots: data.robots,
+          openGraph: data.openGraph,
+          structuredDataTypes: data.structuredDataTypes,
+          forms: data.forms,
+          images: data.images,
+          downloads: data.downloads,
+          sections: data.sections,
+          bodyCopy: data.bodyCopy,
+          media: data.media,
+          videos: data.videos,
+          legalText: data.legalText,
+          legalLinks: data.legalLinks,
+          h1: data.h1,
+          headings: data.headings,
+          counts: data.counts,
+          linkCount: data.links.length,
+          screenshot: captured.screenshot,
+          consoleErrors,
+        });
+        for (const link of data.links) {
+          const nextUrl = normalizeUrl(link.href, current.url);
+          if (!nextUrl || seen.has(nextUrl)) continue;
+          if (!sameSite(nextUrl, startUrl, args.allowSubdomains)) continue;
+          queue.push({ url: nextUrl, depth: current.depth + 1, from: current.url });
+        }
+      } finally {
+        page.off("console", onConsole);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+  const result = {
+    ...baseResult,
+    status: failed.length ? "partial" : "complete",
     routes,
+    failed,
     skipped,
   };
-  const jsonFile = path.join(outDir, `${args.label}-route-map.json`);
-  const mdFile = path.join(outDir, `${args.label}-route-map.md`);
-  fs.writeFileSync(jsonFile, `${JSON.stringify(result, null, 2)}\n`);
-  fs.writeFileSync(mdFile, summarizeMarkdown(result));
-  console.log(jsonFile);
-} catch (error) {
-  console.error(`route-crawl failed: ${error.message}`);
-  process.exit(1);
+  return { status: result.status, jsonFile: writeResult(outDir, result), result };
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    const args = parseArgs(process.argv.slice(2));
+    if (args.help || !args.url) {
+      usage();
+      process.exit(args.help ? 0 : 1);
+    }
+    const outcome = await runRouteCrawl(args);
+    if (outcome.status === "blocked") throw new Error(`Acquisition blocked: ${outcome.result.policy.reason}. Evidence: ${outcome.jsonFile}`);
+    console.log(outcome.jsonFile);
+  } catch (error) {
+    console.error(`route-crawl failed: ${error.message}`);
+    process.exit(1);
+  }
 }

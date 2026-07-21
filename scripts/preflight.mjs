@@ -1,4 +1,5 @@
 import { findPlaywright } from "./lib/playwright-loader.mjs";
+import { launchChromium } from "./lib/playwright-loader.mjs";
 import {
   isMain,
   minimumNodeMajor,
@@ -13,10 +14,31 @@ function nodeMajor(version) {
 
 function resolveInstalledPlaywright({ projectDir }) {
   try {
-    const { source } = findPlaywright({ projectDir });
-    return { available: true, source };
+    const { source, playwright } = findPlaywright({ projectDir });
+    return { available: true, source, chromium: playwright.chromium };
   } catch {
     return { available: false, source: "" };
+  }
+}
+
+function timeoutAfter(ms) {
+  return new Promise((_, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Chromium launch timed out after ${ms}ms.`)), ms);
+    timer.unref?.();
+  });
+}
+
+async function probeBrowser({ capability, launchBrowser, timeoutMs }) {
+  if (!capability?.available) return { ok: false, attempted: false, error: "Playwright package is unavailable." };
+  if (!capability.chromium) return { ok: false, attempted: false, error: "Playwright did not expose Chromium." };
+  let browser;
+  try {
+    browser = await Promise.race([launchBrowser(capability.chromium), timeoutAfter(timeoutMs)]);
+    await Promise.race([browser.close(), timeoutAfter(timeoutMs)]);
+    return { ok: true, attempted: true, error: "" };
+  } catch (error) {
+    if (browser) await browser.close().catch(() => {});
+    return { ok: false, attempted: true, error: error.message };
   }
 }
 
@@ -32,6 +54,8 @@ export async function runPreflight({
   projectDir = process.cwd(),
   nodeVersion = process.version,
   resolvePlaywright = resolveInstalledPlaywright,
+  launchBrowser = launchChromium,
+  browserTimeoutMs = 5000,
 } = {}) {
   const resolvedProjectDir = resolveProjectPath(projectDir);
   const major = nodeMajor(nodeVersion);
@@ -51,11 +75,14 @@ export async function runPreflight({
     ok: Boolean(capability?.available),
     source: capability?.source || "",
   };
-  const checks = { node, project, playwright };
+  const browser = await probeBrowser({ capability, launchBrowser, timeoutMs: browserTimeoutMs });
+  const checks = { node, project, playwright, browser };
   const actions = [];
 
   if (!playwright.ok) {
     actions.push("Run `npm install` in the web-clone skill directory, then `npx playwright install chromium`.");
+  } else if (!browser.ok) {
+    actions.push("Run `npx playwright install chromium`, then repeat preflight and confirm Chromium launches.");
   }
   if (!project.ok) {
     actions.push(`Create a writable project directory at ${resolvedProjectDir}.`);
@@ -76,6 +103,7 @@ export async function runPreflight({
 function parseArguments(args) {
   let projectDir = process.cwd();
   let json = false;
+  let help = false;
 
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--project") {
@@ -85,18 +113,28 @@ function parseArguments(args) {
       index += 1;
     } else if (args[index] === "--json") {
       json = true;
+    } else if (args[index] === "--help" || args[index] === "-h") {
+      help = true;
     } else {
       throw new Error(`Unknown argument: ${args[index]}`);
     }
   }
 
   if (!projectDir) throw new Error("--project requires a directory.");
-  return { projectDir, json };
+  return { projectDir, json, help };
+}
+
+function usage() {
+  console.log("Usage: node scripts/preflight.mjs [--project <dir>] [--json]");
 }
 
 if (isMain(import.meta.url)) {
   try {
-    const { projectDir, json } = parseArguments(process.argv.slice(2));
+    const { projectDir, json, help } = parseArguments(process.argv.slice(2));
+    if (help) {
+      usage();
+      process.exit(0);
+    }
     const result = await runPreflight({ projectDir });
     console.log(json ? JSON.stringify(result) : JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;

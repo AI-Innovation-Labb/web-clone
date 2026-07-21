@@ -105,6 +105,23 @@ test("advanced references keep rights and delegation optional", () => {
   assert.doesNotMatch(effectExtraction, /直接把[^\n]*委托/);
 });
 
+test("static mirror is marketed only as an authorized asset mirror pending measured acceptance", () => {
+  const staticMirror = fs.readFileSync(path.join(root, "references", "static-mirror.md"), "utf8");
+  const mirrorScript = fs.readFileSync(path.join(root, "scripts", "mirror-site.mjs"), "utf8");
+  const combined = `${staticMirror}\n${mirrorScript}`;
+
+  assert.match(combined, /authorized static asset mirror|授权的静态资产镜像/i);
+  assert.match(combined, /measured browser acceptance|浏览器验收/i);
+  assert.doesNotMatch(combined, /\b1:1\b|逐字节|真代码|exact runtime|runtime equivalence|byte[- ]for[- ]byte/i);
+});
+
+test("default npm test command includes unit and integration coverage", () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.match(packageJson.scripts.test, /test:unit/);
+  assert.match(packageJson.scripts.test, /test:integration/);
+  assert.ok(packageJson.scripts["test:unit"]);
+});
+
 test("complex teardown artifact uses one lowercase path", () => {
   const combined = trackedGuidance.map(({ text }) => text).join("\n");
   assert.doesNotMatch(combined, /TEARDOWN\.md/);

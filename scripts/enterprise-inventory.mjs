@@ -60,6 +60,14 @@ function enrichRoute(route, signals) {
     forms: routeOrReconArray(route.forms, recon.forms),
     images: routeOrReconArray(route.images, recon.images),
     downloads: routeOrReconArray(route.downloads, recon.downloads),
+    sections: routeOrReconArray(route.sections, recon.sections),
+    bodyCopy: routeOrReconArray(route.bodyCopy, recon.bodyCopy),
+    media: routeOrReconArray(route.media, recon.media),
+    videos: routeOrReconArray(route.videos, recon.videos),
+    legalText: route.legalText || recon.legalText || "",
+    legalLinks: routeOrReconArray(route.legalLinks, recon.legalLinks),
+    ownership: route.ownership || recon.ownership || "",
+    reuseDecision: route.reuseDecision || recon.reuseDecision || "",
   };
 }
 
@@ -70,7 +78,7 @@ function preserveSkipped(routes) {
     locale: route.locale || route.lang || "",
     pageType: route.pageType || classifyPageType(route),
     templateFamily: route.templateFamily || templateFamily(route.pageType || classifyPageType(route)),
-    inScope: false,
+    inScope: route.inScope ?? false,
     robots: route.robots || "",
     openGraph: route.openGraph || {},
     structuredDataTypes: observedArray(route.structuredDataTypes),
@@ -80,7 +88,7 @@ function preserveSkipped(routes) {
   }));
 }
 
-function buildSiteInventory(source, routes, skipped) {
+function buildSiteInventory(source, routes, skipped, status) {
   const sites = new Map();
   for (const route of routes) {
     try {
@@ -101,7 +109,16 @@ function buildSiteInventory(source, routes, skipped) {
   if (sites.size === 0 && source.url) {
     try { sites.set(new URL(source.url).origin, { url: new URL(source.url).origin, locales: [], routeCount: 0, skippedRouteCount: 0 }); } catch {}
   }
-  return { schemaVersion: 1, status: "complete", sites: [...sites.values()] };
+  return { schemaVersion: 1, status, sites: [...sites.values()] };
+}
+
+function aggregateStatus(routes, failed) {
+  const unresolved = [...routes, ...failed].filter((route) => route.inScope !== false
+    && route.required !== false && (route.captureStatus === "failed" || Number(route.status) >= 400));
+  if (!unresolved.length) return "complete";
+  const captured = routes.some((route) => route.inScope !== false
+    && route.captureStatus !== "failed" && Number(route.status) >= 200 && Number(route.status) < 400);
+  return captured ? "partial" : "failed";
 }
 
 function writeJsonAtomically(file, value) {
@@ -121,18 +138,28 @@ try {
   const recon = args.recon ? readJson(args.recon) : {};
   const routes = observedArray(source.routes).map((route) => enrichRoute(route, reconSignals(recon)));
   const skipped = preserveSkipped(source.skipped);
+  const failed = observedArray(source.failed).map((route) => enrichRoute(route, reconSignals(recon)));
+  const status = aggregateStatus(routes, failed);
   const routeMap = {
     ...source,
     schemaVersion: source.schemaVersion || 1,
-    status: "complete",
+    status,
     routes,
+    failed,
     skipped,
   };
   const paths = artifactPaths(args.projectDir);
-  writeJsonAtomically(paths.siteInventory, buildSiteInventory(source, routes, skipped));
+  writeJsonAtomically(paths.siteInventory, buildSiteInventory(source, routes, skipped, status));
   writeJsonAtomically(paths.routeMap, routeMap);
-  writeJsonAtomically(paths.templateMap, buildTemplateMap(routes));
-  writeJsonAtomically(paths.contentInventory, buildContentInventory(routes));
+  const templateMap = buildTemplateMap(routes);
+  if (status !== "complete") templateMap.status = status;
+  const contentInventory = buildContentInventory(routes);
+  if (status !== "complete") {
+    contentInventory.status = status;
+    if (!contentInventory.missingAreas.includes("required-captures")) contentInventory.missingAreas.push("required-captures");
+  }
+  writeJsonAtomically(paths.templateMap, templateMap);
+  writeJsonAtomically(paths.contentInventory, contentInventory);
   console.log(paths.root);
 } catch (error) {
   console.error(`enterprise-inventory failed: ${error.message}`);

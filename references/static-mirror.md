@@ -1,77 +1,54 @@
-# 静态构建站的 1:1 忠实复刻：全量资产镜像
+# 授权的静态资产镜像
 
-> 适用：**Astro / Vite SSG / Hugo / Eleventy / 任何把客户端运行时输出成可下载静态资产的站**——哪怕它是 WebGL/Canvas/高斯泼溅重前端。
-> 不适用：真·服务端渲染 / 数据驱动 SPA（业务数据在 API 后面）→ 走 `network-capture.mjs` 做 API 替身，不是这条。
+这项能力用于 authorized static asset mirror：在 `faithful-migration` 模式下，为用户拥有或明确授权的、可完整下载的静态部署捕获同源资产。它不适用于 `branded-recreation`，也不授予复制、重新分发或绕过访问控制的权利。
 
-## 核心认知（为什么这能做到 1:1）
-这类站的"**真源码不在 GitHub**"，但**部署出来的静态资产就是真相**：HTML + 打包 bundle + CSS + 运行时 fetch 的二进制（`.sog`/`.buf`/`.wasm`/`.riv`/字体/图/视频）。把这些**原样**镜像下来、从 web 根目录服务，跑的就是**真代码 + 真资产**，不是重建——所以能逐字节 1:1，连原站的 bug/怪癖都一并还原。
+资产镜像只是采集方法。它不会自动证明页面、交互、网络行为或运行时效果精确或等效。任何此类声明必须经过 measured browser acceptance（浏览器验收）：使用相同视口、状态、滚动位置、动效阶段、媒体时间和设备缩放，运行来源派生容差的视觉比较，并检查网络、console、交互和可访问性证据。
 
-这是"真源码至上"铁律在静态站上的延伸：**对静态站，"拿到真源码" = "镜像部署资产整套"**。
+## 适用边界
 
-> ⚠️ 决策树坑：别看到 `astro:true` 就甩去"主题市场找源主题"——那只对**用现成开源主题**的站成立。**定制 Astro 站（如 Lusion oryzo.ai）没有可买的主题**，正解是本条的全量镜像。
+仅在以下条件全部成立时使用：
 
-## 为什么必须"真浏览器全程滚动捕获"，不能只 grep / wget
-- `.buf`/`.sog`/`.riv` 等二进制是 **JS 运行时按滚动进度 fetch** 的，URL 常是代码里**动态拼接**的 → grep bundle 抓不全，`wget --mirror` 也发现不了（它只跟 HTML 静态链接）。
-- 唯一可靠：**真浏览器加载 + 从头滚到尾**，把每一个**真实发生的网络请求**记下来，再按这份"实际请求清单"镜像。
+- 用户拥有目标或提供了明确的镜像与部署授权；
+- 部署是可下载的静态构建，动态业务数据和私有 API 不在镜像范围内；
+- `robots.txt` 允许目标路径，且不需要认证、反爬绕过或其他访问控制规避；
+- HTML、脚本、样式、图片、二进制资源和字体分别有可记录的复用权利；
+- 第三方服务、分析标识、凭据和生产表单会被移除、替换或明确列为外部依赖。
 
-## 一键脚本
+若任一条件不成立，停止镜像并把原因写入 `docs/web-clone/authorization.md` 和最终验收报告。
+
+## 为什么使用浏览器捕获
+
+静态部署可能在滚动或交互时动态请求 `.buf`、`.sog`、`.riv`、`.wasm`、字体、图片或视频。只扫描 HTML 或 bundle 可能漏掉这些可观察请求。浏览器捕获用于建立实际请求清单，并不把响应内容转换为可自由复用的材料。
+
 ```bash
 node "<skill-dir>/scripts/mirror-site.mjs" \
-  --url https://<站>/ \
-  --out "<project>/mirror"
+  --url "https://<authorized-site>/" \
+  --out "<project>/docs/web-clone/mirror"
 ```
+
 产物：
-- `<out>/site/…`：镜像的**同源**资产（保留路径；目录 URL 存 `index.html`）
-- `<out>/own-asset-urls.txt`：同源资产清单
-- `<out>/third-party.json`：第三方 host + **需自托管的 webfont CSS**（Typekit/Google）提示
-- `<out>/mirror-manifest.json`：全部请求 + 状态
 
-脚本用真浏览器全程滚动捕获 + 走浏览器网络栈下载（cookie/TUN/代理与页面一致）。
+- `<out>/site/`：按来源路径保存的同源资产；
+- `<out>/mirror-manifest.json`：robots 决策、请求证据和下载结果；
+- `<out>/own-asset-urls.txt`：同源资产路径清单；
+- `<out>/third-party.json`：第三方 host 和需单独处理的 webfont CSS。
 
-## 镜像后的手工收尾（让它离线 1:1 跑）
-脚本只搬同源资产、不自动改写——**第三方按 `third-party.json` 人工处理**：
+## 手工收尾
 
-1. **先确认字体权利，再决定托管方式（最常见=Adobe Typekit）**
-   下载或自托管字体前，必须取得覆盖目标部署的明确 **self-hosting rights**。若许可证不允许自托管，保留目标域名已获批准的 **approved hosted kit**，或改用 **licensed replacement**；不得因为浏览器能下载字体文件就推定可重新托管。
+1. 删除或替换分析、像素、beacon、生产表单端点和来源组织标识。
+2. 为每个第三方 CDN、视频、地图、聊天或 API 记录所有者、用途、许可、离线行为和替换方案。
+3. 自托管字体前必须确认覆盖目标部署的明确 **self-hosting rights**。若许可证不允许自托管，只能使用目标域名已批准的 **approved hosted kit** 或 **licensed replacement**。
+4. 不得因为浏览器可下载字体、视频或其他资源就推定具有重新托管或分发许可。
+5. 从 `site/` 作为 web 根目录运行本地服务，并检查根相对路径、CSP、MIME 类型、失败资源和第三方请求。
 
-   Typekit kit 可能锁授权域名。只有确认 self-hosting rights 后，才执行下面的自托管步骤：
-   ```bash
-   # ① 下 kit CSS（直连，typekit 常被代理挡 → 不要走 proxy）
-   curl -sL -A "Mozilla/5.0 …Chrome…" -e "https://<站>/" "https://use.typekit.net/<kit>.css" -o site/typekit/kit.css
-   # ② 从 kit.css 的 @font-face src 抠出 use.typekit.net/af/... 字体 URL，逐个下到 site/typekit/fonts/
-   #    同一字体 3 个后缀: /l=woff2  /d=woff  /a=otf（以文件魔数 wOF2/wOFF/0x00010000 为准，别信文件名）
-   # ③ 写本地 @font-face（相对 url + 保留 format 提示），见下
-   ```
-   本地 `@font-face`：
-   ```css
-   @font-face{ font-family:"<同名>"; src:url("./fonts/x.woff2") format("woff2"),
-     url("./fonts/x.woff") format("woff"), url("./fonts/x.otf") format("opentype");
-     font-display:swap; font-weight:<原范围>; }
-   ```
-   然后把引用处改成本地——**注意 Typekit 常是主 CSS 第一行 `@import"https://use.typekit.net/<kit>.css"`，不是 HTML `<link>`**：
-   ```bash
-   perl -0pi -e 's{\@import"https://use\.typekit\.net/<kit>\.css"}{\@import"/typekit/kit-local.css"}g' site/_astro/<主>.css
-   ```
+## 验证与声明
 
-2. **删追踪**：cloudflare beacon / GA / 像素——精确切 `<script>`。
+按 [acceptance.md](acceptance.md) 完成 measured browser acceptance。至少包括：
 
-3. **公共 CDN（Rive wasm@unpkg / 第三方 player）**：公共 CDN 跨域可在线加载，本地服务+联网时正常 → 经批准可留在线；在 `docs/web-clone/replacement-guide.md` 记录 URL、用途、许可、所有者和离线失效行为，并在 `docs/web-clone/acceptance-report.md` 记录实际网络验证与状态。要彻底离线再镜像它们并改写注入点。
+- 原站与镜像在精确视口和相同状态下的配对截图；
+- 来源重复捕获建立的视觉容差和逐状态 diff；
+- 导航、菜单、表单 mock、滚动和媒体交互；
+- console、失败资产、意外原站请求、凭据和分析标识；
+- 键盘、减少动效、响应式和可访问性检查。
 
-4. **Vimeo/YouTube 嵌入**：iframe 在线播，离线不可用 → 在 `docs/web-clone/replacement-guide.md` 记录内容所有者、嵌入来源、替换方法和离线行为，并在 `docs/web-clone/acceptance-report.md` 记录播放、隐私/网络请求、字幕和失败状态；不能因为它不在首屏而省略。
-
-## 服务 + 验证
-```bash
-cd "<project>/mirror/site"
-python3 -m http.server 8124      # 必须从 site/ 作 web 根，根相对路径(/_astro /models …)才解析
-```
-然后按 [SKILL.md](../SKILL.md) Step 7 做 measured acceptance：使用精确视口/状态浏览器证据，检查 console 和网络，并用 `visual-diff.mjs` 对照原站。重 WebGL 站必须在关键滚动与动效状态分别捕获；静态全页截图抓不到滚动触发的 GL 帧，只能作为结构证据。
-
-## 历史示例：oryzo.ai（Lusion，L6）
-
-以下是上游方法记录中的历史观察，不是本仓库自动化测试结果；新的精确声明必须重新捕获和测量：
-- 135 个同源资产（HTML+bundle+CSS + 25×`.buf` 几何/相机动画 + 2×`.sog` 高斯泼溅 + 排序 wasm + `.riv` + MSDF + 字体 + 80+ 图）
-- 唯一改写：Typekit `@import`→本地自托管 halyard + 删 cloudflare beacon
-- 结果：`scrollHeight` 精确一致、**0 console error**、hero 像素 diff **36/1.3M（5/5）**
-- 留在线：Vimeo 画廊视频 + unpkg Rive wasm（非核心）
-- 新任务应把镜像清单、网络证据和测量结果存入 `<project>/docs/web-clone/`，不得依赖历史本地记录。
-- 历史记录中的字体处理不证明新任务拥有 self-hosting rights，不能作为许可先例。
+在这些证据完成前，将镜像状态写为 `partial`、`approximate` 或 `not-run`。历史项目的测量结果和授权都不能作为新目标的精确性或许可先例。

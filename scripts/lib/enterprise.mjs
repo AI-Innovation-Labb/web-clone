@@ -1,4 +1,25 @@
 export const PAGE_TYPE_MATCHERS = {
+  caseStudy: {
+    pathSegments: ["case-study", "case-studies", "customer", "customers", "案例", "客户案例", "客户故事"],
+    keywords: ["case study", "case studies", "customer story", "案例", "客户案例", "客户故事"],
+    listing: "case-study-listing",
+    detail: "case-study-detail",
+  },
+  investor: {
+    pathSegments: ["investor", "investors", "ir", "投资者", "投资者关系"],
+    keywords: ["investor", "investors", "investor relations", "投资者", "投资者关系"],
+    pageType: "investor",
+  },
+  leadership: {
+    pathSegments: ["leadership", "leaders", "management", "管理团队", "领导团队"],
+    keywords: ["leadership", "management team", "管理团队", "领导团队"],
+    pageType: "leadership",
+  },
+  locations: {
+    pathSegments: ["location", "locations", "offices", "办公地点", "全球办公室"],
+    keywords: ["locations", "offices", "办公地点", "全球办公室"],
+    pageType: "locations",
+  },
   product: {
     pathSegments: ["product", "products", "产品", "产品中心"],
     keywords: ["product", "products", "产品", "产品中心"],
@@ -17,10 +38,28 @@ export const PAGE_TYPE_MATCHERS = {
     listing: "service-listing",
     detail: "service-detail",
   },
+  industry: {
+    pathSegments: ["industry", "industries", "行业"],
+    keywords: ["industry", "industries", "行业"],
+    listing: "industry-listing",
+    detail: "industry-detail",
+  },
+  resource: {
+    pathSegments: ["resource", "resources", "资源", "资料"],
+    keywords: ["resource", "resources", "资源", "资料"],
+    listing: "resource-listing",
+    detail: "resource-detail",
+  },
   careers: {
     pathSegments: ["career", "careers", "jobs", "招聘", "加入我们"],
     keywords: ["career", "careers", "jobs", "招聘", "加入我们"],
-    pageType: "careers",
+    listing: "careers",
+    detail: "job-detail",
+  },
+  search: {
+    pathSegments: ["search", "搜索"],
+    keywords: ["search", "搜索"],
+    pageType: "search",
   },
   contact: {
     pathSegments: ["contact", "联系我们", "联系"],
@@ -46,7 +85,19 @@ const FAMILY_BY_PAGE_TYPE = {
   "article-detail": "article-detail",
   "service-listing": "service-listing",
   "service-detail": "service-detail",
+  "case-study-listing": "case-study-listing",
+  "case-study-detail": "case-study-detail",
+  investor: "investor",
+  "industry-listing": "industry-listing",
+  "industry-detail": "industry-detail",
+  "resource-listing": "resource-listing",
+  "resource-detail": "resource-detail",
   careers: "careers",
+  "job-detail": "job-detail",
+  search: "search",
+  "locale-root": "locale-root",
+  leadership: "leadership",
+  locations: "locations",
   contact: "contact",
   about: "about",
   legal: "legal",
@@ -107,6 +158,8 @@ export function classifyPageType(route = {}) {
     if (pageType) return pageType;
   }
 
+  if (segments.length === 1 && /^[a-z]{2}(?:-[a-z]{2})?$/.test(segments[0])) return "locale-root";
+
   const text = observedText(route);
   for (const matcher of Object.values(PAGE_TYPE_MATCHERS)) {
     const pageType = classifyMatcher(matcher, segments, text, false);
@@ -131,16 +184,26 @@ export function buildTemplateMap(routes = []) {
   }
   return {
     schemaVersion: 1,
-    status: "complete",
+    status: routes.some((route) => route.inScope !== false && route.required !== false && route.captureStatus === "failed") ? "partial" : "complete",
     sharedShell: {},
     templates: [...templates.values()].sort((a, b) => a.family.localeCompare(b.family)),
   };
 }
 
 export function buildContentInventory(routes = []) {
+  const hasOwn = (route, key) => Object.prototype.hasOwnProperty.call(route, key);
+  const missing = new Set();
+  for (const route of routes) {
+    if (!hasOwn(route, "sections") && !hasOwn(route, "bodyCopy")) missing.add("copy");
+    if (!hasOwn(route, "media") && !hasOwn(route, "videos")) missing.add("media");
+    if (!hasOwn(route, "legalText") || !hasOwn(route, "legalLinks")) missing.add("legal");
+    if (!route.ownership || !route.reuseDecision) missing.add("ownership-reuse");
+    if (route.inScope !== false && route.required !== false && route.captureStatus === "failed") missing.add("required-captures");
+  }
   return {
     schemaVersion: 1,
-    status: "complete",
+    status: missing.size ? "partial" : "complete",
+    missingAreas: [...missing].sort(),
     items: routes.map((route) => ({
       url: route.url || "",
       canonical: route.canonical || "",
@@ -154,6 +217,14 @@ export function buildContentInventory(routes = []) {
       forms: Array.isArray(route.forms) ? route.forms : [],
       images: Array.isArray(route.images) ? route.images : [],
       downloads: Array.isArray(route.downloads) ? route.downloads : [],
+      sections: Array.isArray(route.sections) ? route.sections : [],
+      bodyCopy: Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []),
+      media: Array.isArray(route.media) ? route.media : [],
+      videos: Array.isArray(route.videos) ? route.videos : [],
+      legalText: route.legalText || "",
+      legalLinks: Array.isArray(route.legalLinks) ? route.legalLinks : [],
+      ownership: route.ownership || "",
+      reuseDecision: route.reuseDecision || "",
     })),
   };
 }
