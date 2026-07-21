@@ -55,16 +55,16 @@ node "<skill-dir>/scripts/mirror-site.mjs" \
 
 2. **删追踪**：cloudflare beacon / GA / 像素——精确切 `<script>`。
 
-3. **公共 CDN（Rive wasm@unpkg / 第三方 player）**：公共 CDN 跨域可在线加载，本地服务+联网时正常 → 可留在线（离线则失效，NOTES 标注）。要彻底离线再镜像它们并改写注入点。
+3. **公共 CDN（Rive wasm@unpkg / 第三方 player）**：公共 CDN 跨域可在线加载，本地服务+联网时正常 → 经批准可留在线；在 `docs/web-clone/replacement-guide.md` 记录 URL、用途、许可、所有者和离线失效行为，并在 `docs/web-clone/acceptance-report.md` 记录实际网络验证与状态。要彻底离线再镜像它们并改写注入点。
 
-4. **Vimeo/YouTube 嵌入**：iframe 在线播，离线不可用 → 一般非核心首屏，NOTES 标注即可。
+4. **Vimeo/YouTube 嵌入**：iframe 在线播，离线不可用 → 在 `docs/web-clone/replacement-guide.md` 记录内容所有者、嵌入来源、替换方法和离线行为，并在 `docs/web-clone/acceptance-report.md` 记录播放、隐私/网络请求、字幕和失败状态；不能因为它不在首屏而省略。
 
 ## 服务 + 验证
 ```bash
 cd "<project>/mirror/site"
 python3 -m http.server 8124      # 必须从 site/ 作 web 根，根相对路径(/_astro /models …)才解析
 ```
-然后按 SKILL.md Step 5：浏览器 0 console error + `visual-diff.mjs` 像素对照原站。重 WebGL 站记得**滚动到各段截图**对照（静态全页截图抓不到滚动触发的 GL 帧）。
+然后按 [SKILL.md](../SKILL.md) Step 7 做 measured acceptance：使用精确视口/状态浏览器证据，检查 console 和网络，并用 `visual-diff.mjs` 对照原站。重 WebGL 站必须在关键滚动与动效状态分别捕获；静态全页截图抓不到滚动触发的 GL 帧，只能作为结构证据。
 
 ## 历史示例：oryzo.ai（Lusion，L6）
 

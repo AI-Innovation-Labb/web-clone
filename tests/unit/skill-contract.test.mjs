@@ -110,3 +110,9 @@ test("complex teardown artifact uses one lowercase path", () => {
   assert.doesNotMatch(combined, /TEARDOWN\.md/);
   assert.match(combined, /docs\/web-clone\/teardown\.md/);
 });
+
+test("retained guidance uses enterprise handoff and acceptance artifacts", () => {
+  const combined = trackedGuidance.map(({ text }) => text).join("\n");
+  assert.doesNotMatch(combined, /\bNOTES(?:\.md)?\b/);
+  assert.doesNotMatch(combined, /SKILL\.md\s+Step\s+5/i);
+});
