@@ -96,9 +96,13 @@ function visualAssessment(visualDiff) {
 }
 
 function routeAssessment(originalRoutes, cloneRoutes) {
-  if (!originalRoutes || !cloneRoutes) return { status: "not-run", original: [], clone: [], missing: [], failed: [], coverage: "n/a" };
-  const original = originalRoutes.routes || [];
-  const clone = cloneRoutes.routes || [];
+  const hasRouteEvidence = (evidence) => [evidence?.routes, evidence?.skipped, evidence?.failed]
+    .some((records) => Array.isArray(records) && records.length > 0);
+  if (!hasRouteEvidence(originalRoutes) && !hasRouteEvidence(cloneRoutes)) {
+    return { status: "not-run", original: [], clone: [], missing: [], failed: [], coverage: "n/a" };
+  }
+  const original = originalRoutes?.routes || [];
+  const clone = cloneRoutes?.routes || [];
   const cloneByPath = new Map(clone.map((route) => [routePath(route.url), route]));
   const required = original.filter((route) => route.required !== false);
   const missing = required.filter((route) => !cloneByPath.has(routePath(route.url)));
@@ -106,7 +110,7 @@ function routeAssessment(originalRoutes, cloneRoutes) {
     const candidate = cloneByPath.get(routePath(route.url));
     return candidate && (!Number.isFinite(candidate.status) || candidate.status < 200 || candidate.status >= 400);
   });
-  const explicitlyFailed = (cloneRoutes.skipped || []).filter((route) => route.required === true);
+  const explicitlyFailed = (cloneRoutes?.skipped || []).filter((route) => route.required === true);
   const matched = required.length - missing.length;
   const coverage = required.length ? Math.round((matched / required.length) * 100) : 100;
   return {
@@ -124,13 +128,20 @@ function changedActions(interactions) {
 }
 
 function interactionAssessment(originalInteractions, cloneInteractions) {
-  if (!originalInteractions || !cloneInteractions) return { status: "not-run" };
+  const hasInteractionEvidence = (evidence) => [
+    evidence?.actions,
+    evidence?.discovered?.interactive,
+    evidence?.discovered?.canvases,
+  ].some((records) => Array.isArray(records) && records.length > 0);
+  if (!hasInteractionEvidence(originalInteractions) && !hasInteractionEvidence(cloneInteractions)) {
+    return { status: "not-run" };
+  }
   const originalChanged = changedActions(originalInteractions);
   const cloneChanged = changedActions(cloneInteractions);
-  const originalCanvas = originalInteractions.discovered?.canvases?.length || 0;
-  const cloneCanvas = cloneInteractions.discovered?.canvases?.length || 0;
-  const originalInteractive = originalInteractions.discovered?.interactive?.length || 0;
-  const cloneInteractive = cloneInteractions.discovered?.interactive?.length || 0;
+  const originalCanvas = originalInteractions?.discovered?.canvases?.length || 0;
+  const cloneCanvas = cloneInteractions?.discovered?.canvases?.length || 0;
+  const originalInteractive = originalInteractions?.discovered?.interactive?.length || 0;
+  const cloneInteractive = cloneInteractions?.discovered?.interactive?.length || 0;
   return {
     status: originalChanged === cloneChanged
       && originalCanvas === cloneCanvas

@@ -123,3 +123,27 @@ test("empty recon captures and incomplete gates cannot produce a passing report"
   assert.match(emptyRecon, /\| Recon capture \| not-run \|/);
   assert.match(visualOnly, /- Status: not-run/);
 });
+
+test("empty route placeholders are not-run and cannot complete the acceptance gates", () => {
+  const markdown = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+    originalRoutes: { routes: [] },
+    cloneRoutes: { routes: [] },
+  });
+
+  assert.match(markdown, /- Status: not-run/);
+  assert.match(markdown, /\| Route coverage \| not-run \|/);
+});
+
+test("empty interaction placeholders are not-run and cannot complete the acceptance gates", () => {
+  const markdown = buildAcceptanceReport({
+    mode: "faithful-migration",
+    visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+    originalInteractions: {},
+    cloneInteractions: {},
+  });
+
+  assert.match(markdown, /- Status: not-run/);
+  assert.match(markdown, /\| Interaction evidence \| not-run \|/);
+});
