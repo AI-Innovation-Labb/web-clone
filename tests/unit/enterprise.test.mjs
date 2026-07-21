@@ -9,6 +9,8 @@ import { classifyPageType, templateFamily, buildTemplateMap } from "../../script
 test("classifies common corporate routes", () => {
   assert.equal(classifyPageType({ pathname: "/", title: "Acme" }), "home");
   assert.equal(classifyPageType({ pathname: "/products/widget", title: "Widget" }), "product-detail");
+  assert.equal(classifyPageType({ url: "https://x.test/%E4%BA%A7%E5%93%81/a", title: "" }), "product-detail");
+  assert.doesNotThrow(() => classifyPageType({ url: "https://x.test/%E4%ZZ/a", title: "" }));
   assert.equal(classifyPageType({ pathname: "/news/launch", title: "Launch" }), "article-detail");
   assert.equal(classifyPageType({ pathname: "/careers", title: "Careers" }), "careers");
   assert.equal(classifyPageType({ pathname: "/contact", title: "Contact" }), "contact");

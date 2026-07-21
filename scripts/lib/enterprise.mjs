@@ -64,7 +64,13 @@ function routePathname(route) {
 }
 
 function normalizedSegments(pathname) {
-  return pathname.toLowerCase().split("/").filter(Boolean);
+  return pathname.split("/").filter(Boolean).map((segment) => {
+    try {
+      return decodeURIComponent(segment).toLowerCase();
+    } catch {
+      return segment.toLowerCase();
+    }
+  });
 }
 
 function matchesSegment(segments, terms) {
