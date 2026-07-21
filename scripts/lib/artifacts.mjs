@@ -135,7 +135,7 @@ function writeContract({ root, mode, urls, stack, writeFile }) {
   return { paths: stagedPaths, project: jsonArtifacts.project };
 }
 
-function replaceContractAtomically(root, stagedRoot) {
+function replaceContractAtomically(root, stagedRoot, remove) {
   const backupRoot = `${root}.backup-${process.pid}-${Date.now()}`;
   let backedUp = false;
   try {
@@ -144,10 +144,16 @@ function replaceContractAtomically(root, stagedRoot) {
       backedUp = true;
     }
     fs.renameSync(stagedRoot, root);
-    if (backedUp) fs.rmSync(backupRoot, { recursive: true, force: true });
   } catch (error) {
     if (!fs.existsSync(root) && backedUp && fs.existsSync(backupRoot)) fs.renameSync(backupRoot, root);
     throw error;
+  }
+  if (backedUp) {
+    try {
+      remove(backupRoot, { recursive: true, force: true });
+    } catch {
+      // The new contract is already committed; stale backup cleanup is best-effort.
+    }
   }
 }
 
@@ -158,6 +164,7 @@ export function createArtifactSet({
   stack = "existing",
   force = false,
   writeFile = fs.writeFileSync,
+  remove = fs.rmSync,
 }) {
   assertMode(mode);
   assertUrls(urls);
@@ -171,7 +178,7 @@ export function createArtifactSet({
     const stagedRoot = `${paths.root}.staging-${process.pid}-${Date.now()}`;
     try {
       const staged = writeContract({ root: stagedRoot, mode, urls, stack, writeFile });
-      replaceContractAtomically(paths.root, stagedRoot);
+      replaceContractAtomically(paths.root, stagedRoot, remove);
       return { root: paths.root, project: staged.project, paths };
     } catch (error) {
       fs.rmSync(stagedRoot, { recursive: true, force: true });

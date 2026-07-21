@@ -35,7 +35,7 @@ test("uses observable path segments before localized title and heading keywords"
 
 test("classifies every advertised English and Chinese enterprise route family path-first", () => {
   const cases = [
-    ["/", "home"], ["/products", "product-listing"], ["/products/widget", "product-detail"],
+    ["/", "home"], ["/products", "product-listing"], ["/solutions", "product-listing"], ["/products/widget", "product-detail"],
     ["/services", "service-listing"], ["/services/advisory", "service-detail"],
     ["/news", "article-listing"], ["/news/launch", "article-detail"],
     ["/case-studies", "case-study-listing"], ["/case-studies/acme", "case-study-detail"],
@@ -120,8 +120,29 @@ test("content and template inventories are partial when classification or requir
   const templates = buildTemplateMap(routes);
 
   assert.equal(content.status, "partial");
-  assert.deepEqual(content.missingAreas.sort(), ["copy", "legal", "media", "ownership-reuse", "required-captures"].sort());
+  assert.deepEqual(content.missingAreas.sort(), ["copy", "media", "ownership-reuse", "required-captures"].sort());
   assert.equal(templates.status, "partial");
+});
+
+test("empty and superficially present content inventories remain pending review", () => {
+  const empty = buildContentInventory([]);
+  const placeholders = buildContentInventory([{
+    url: "https://x.test/privacy",
+    sections: [],
+    bodyCopy: [],
+    media: [],
+    videos: [],
+    legalText: "",
+    legalLinks: [],
+    images: [{ src: "/logo.png", alt: "Logo" }],
+  }]);
+
+  assert.notEqual(empty.status, "complete");
+  assert.ok(empty.missingAreas.length > 0);
+  assert.notEqual(placeholders.status, "complete");
+  assert.ok(placeholders.missingAreas.includes("legal"));
+  assert.ok(placeholders.missingAreas.includes("ownership-reuse"));
+  assert.equal(placeholders.items[0].images[0].rights.status, "pending-review");
 });
 
 test("enterprise inventory CLI enriches routes and retains skipped records", () => {

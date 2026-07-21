@@ -32,16 +32,21 @@ test("redacts credential and session headers regardless of naming variants", () 
 
 test("request evidence omits bodies by default and redacts headers", () => {
   const evidence = safeRequestEvidence({
-    url: () => "https://example.test/public/contact",
+    url: () => "https://example.test/public/contact?token=secret-token&email=person%40example.com",
     method: () => "POST",
     resourceType: () => "fetch",
-    headers: () => ({ cookie: "session=abc", authorization: "Bearer abc" }),
+    headers: () => ({
+      cookie: "session=abc",
+      authorization: "Bearer abc",
+      referer: "https://example.test/form?signature=signed-secret&phone=13800138000",
+    }),
     postData: () => "email=person@example.com&phone=13800138000&password=hunter2",
   });
 
   assert.equal("postData" in evidence, false);
   assert.equal(evidence.headers.cookie, "[REDACTED]");
-  assert.doesNotMatch(JSON.stringify(evidence), /person@example\.com|13800138000|hunter2|Bearer abc/);
+  assert.doesNotMatch(JSON.stringify(evidence), /secret-token|person(?:@|%40)example\.com|signed-secret|13800138000|hunter2|Bearer abc/);
+  assert.match(evidence.url, /token=/);
 });
 
 test("body capture requires explicit same-origin public path policy and rejects sessions", () => {
@@ -54,6 +59,7 @@ test("body capture requires explicit same-origin public path policy and rejects 
     bytes: 120,
     maxBytes: 1000,
     requestHeaders: {},
+    responseHeaders: {},
   };
 
   assert.equal(bodyCapturePolicy({ ...base, enabled: false }).allowed, false);
@@ -63,11 +69,15 @@ test("body capture requires explicit same-origin public path policy and rejects 
   assert.match(bodyCapturePolicy({ ...base, contentType: "application/octet-stream" }).reason, /content type/i);
   assert.match(bodyCapturePolicy({ ...base, bytes: 1001 }).reason, /size/i);
   assert.match(bodyCapturePolicy({ ...base, requestHeaders: { cookie: "session=abc" } }).reason, /authenticated|session/i);
+  assert.match(bodyCapturePolicy({ ...base, responseHeaders: { "set-cookie": "session=abc" } }).reason, /authenticated|session/i);
+  assert.match(bodyCapturePolicy({ ...base, url: "https://user:pass@example.test/public/catalog.json" }).reason, /credential|authenticated/i);
 });
 
 test("sanitizes JSON, form, email, phone, password, token, and private API response fields", () => {
   const json = sanitizeFixtureBody(JSON.stringify({
-    publicName: "Catalog",
+    title: "Catalog",
+    name: "Alice Example",
+    address: "1 Private Street",
     email: "person@example.com",
     phone: "+86 138 0013 8000",
     password: "hunter2",
@@ -79,8 +89,10 @@ test("sanitizes JSON, form, email, phone, password, token, and private API respo
   );
 
   assert.equal(json.safe, true);
-  assert.equal(JSON.parse(json.text).publicName, "Catalog");
-  assert.doesNotMatch(json.text, /person@example\.com|138 0013 8000|hunter2|bearer-private|api-private/);
+  assert.equal(JSON.parse(json.text).title, "Catalog");
+  assert.doesNotMatch(json.text, /Alice Example|Private Street|person@example\.com|138 0013 8000|hunter2|bearer-private|api-private/);
   assert.equal(form.safe, true);
   assert.doesNotMatch(form.text, /person%40example\.com|13800138000|hunter2|private/);
+  assert.equal(sanitizeFixtureBody("query { customer { email } }", "application/graphql").safe, false);
+  assert.equal(sanitizeFixtureBody("Alice lives at 1 Private Street", "text/plain").safe, false);
 });

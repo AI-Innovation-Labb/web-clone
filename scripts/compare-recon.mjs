@@ -81,21 +81,80 @@ function dimensionMismatch(entry) {
       && (entry.original.width !== entry.clone.width || entry.original.height !== entry.clone.height));
 }
 
-function visualAssessment(visualDiff) {
+function viewportKey(viewport) {
+  return `${viewport?.width || "?"}x${viewport?.height || "?"}`;
+}
+
+function captureIdentity(capture) {
+  return JSON.stringify(stableValue({
+    route: capture?.route || routePath(capture?.path || capture?.signals?.href || ""),
+    viewport: capture?.viewport || {},
+    scroll: capture?.scroll || null,
+    state: capture?.state || "",
+    motionPhase: capture?.motionPhase || "",
+    mediaTime: capture?.mediaTime ?? null,
+    deviceScaleFactor: capture?.deviceScaleFactor ?? null,
+  }));
+}
+
+function visualAssessment(visualDiff, requiredCaptureIdentities = []) {
   const entries = visualEntries(visualDiff);
   if (!entries.length) return { status: "not-run", entries: [] };
   if (entries.some(dimensionMismatch)) return { status: "fail", entries, reason: "PNG dimensions must match." };
   const complete = entries.every((entry) => Number.isFinite(entry.diffPixelRatio) && Number.isFinite(entry.ssim));
   if (!complete) return { status: "fail", entries, reason: "Visual metrics are incomplete." };
   const tolerance = visualDiff?.tolerances;
-  if (!Number.isFinite(tolerance?.maxDiffPixelRatio)
-      || !Number.isFinite(tolerance?.minSsim)
-      || !String(tolerance?.source || "").trim()) {
+  const domainsValid = Number.isFinite(tolerance?.maxDiffPixelRatio)
+    && tolerance.maxDiffPixelRatio >= 0 && tolerance.maxDiffPixelRatio <= 1
+    && Number.isFinite(tolerance?.minSsim) && tolerance.minSsim >= 0 && tolerance.minSsim <= 1;
+  if (tolerance && !domainsValid) {
+    return { status: "fail", entries, reason: "Visual tolerance values must stay within the 0..1 metric domains." };
+  }
+  const source = tolerance?.source;
+  const samples = Array.isArray(source?.samples) ? source.samples : [];
+  const sampleDomainsValid = samples.every((sample) =>
+    Boolean(String(sample?.id || "").trim())
+    && (sample.capture?.captureType === "exact-viewport" || sample.capture?.exactViewport === true)
+    && Number.isFinite(sample?.diffPixelRatio) && sample.diffPixelRatio >= 0 && sample.diffPixelRatio <= 1
+    && Number.isFinite(sample?.ssim) && sample.ssim >= 0 && sample.ssim <= 1);
+  const sourceValid = source?.type === "source-repeat"
+    && Number.isInteger(source.sampleCount) && source.sampleCount >= 2
+    && source.sampleCount === samples.length
+    && new Set(samples.map((sample) => sample.id)).size === samples.length
+    && sampleDomainsValid
+    && Boolean(String(source.derivation || "").trim());
+  if (!domainsValid || !sourceValid) {
     return {
       status: "manual-review",
       entries,
-      reason: "Metrics were measured, but source-derived tolerance evidence was not supplied.",
+      reason: "Metrics were measured, but structured source-repeat tolerance evidence was not supplied.",
     };
+  }
+  const observedMaxDiff = Math.max(...samples.map((sample) => sample.diffPixelRatio));
+  const observedMinSsim = Math.min(...samples.map((sample) => sample.ssim));
+  if (Math.abs(tolerance.maxDiffPixelRatio - observedMaxDiff) > Number.EPSILON
+      || Math.abs(tolerance.minSsim - observedMinSsim) > Number.EPSILON) {
+    return { status: "fail", entries, reason: "Visual tolerances do not match the supplied source-repeat measurements." };
+  }
+  if (!requiredCaptureIdentities.length) {
+    return { status: "manual-review", entries, reason: "Exact recon capture identities are required before visual coverage can pass." };
+  }
+  const repeatCounts = new Map();
+  for (const sample of samples) {
+    const identity = captureIdentity(sample.capture);
+    repeatCounts.set(identity, (repeatCounts.get(identity) || 0) + 1);
+  }
+  if (requiredCaptureIdentities.some((identity) => (repeatCounts.get(identity) || 0) < 2)) {
+    return { status: "fail", entries, reason: "Source-repeat evidence is missing repeated samples for a required capture-state identity." };
+  }
+  const visualIdentities = entries.map((entry) => entry.captureIdentity || captureIdentity(entry.capture || entry));
+  if (new Set(visualIdentities).size !== visualIdentities.length) {
+    return { status: "fail", entries, reason: "Visual evidence contains duplicate capture-state identities." };
+  }
+  const visualIdentitySet = new Set(visualIdentities);
+  const missing = requiredCaptureIdentities.filter((identity) => !visualIdentitySet.has(identity));
+  if (missing.length || visualIdentities.length !== requiredCaptureIdentities.length) {
+    return { status: "fail", entries, reason: "Visual evidence does not cover every required exact capture state." };
   }
   const pass = entries.every((entry) => entry.diffPixelRatio <= tolerance.maxDiffPixelRatio
     && entry.ssim >= tolerance.minSsim);
@@ -103,8 +162,8 @@ function visualAssessment(visualDiff) {
     status: pass ? "pass" : "fail",
     entries,
     reason: pass
-      ? `All measured viewports met source-derived tolerances (${tolerance.source}).`
-      : `At least one viewport missed source-derived tolerances (${tolerance.source}).`,
+      ? `All measured viewports met source-derived tolerances (${source.derivation}).`
+      : `At least one viewport missed source-derived tolerances (${source.derivation}).`,
   };
 }
 
@@ -125,12 +184,17 @@ function routeAssessment(originalRoutes, cloneRoutes) {
   const cloneRecords = cloneRoutes?.routes || [];
   const original = originalRecords.filter(isUsableRoute);
   const clone = cloneRecords.filter(isUsableRoute);
-  const failureContext = [
-    ...(originalRoutes?.failed || []),
-    ...(cloneRoutes?.failed || []),
-    ...(originalRoutes?.skipped || []).filter((route) => route.required === true),
-    ...(cloneRoutes?.skipped || []).filter((route) => route.required === true),
+  const inScopeRequired = (route) => route?.inScope !== false && route?.required !== false;
+  const requiredSkipped = (route) => route?.inScope !== false && route?.required === true;
+  const sourceFailures = [
+    ...(originalRoutes?.failed || []).filter(inScopeRequired),
+    ...(originalRoutes?.skipped || []).filter(requiredSkipped),
   ];
+  const cloneFailures = [
+    ...(cloneRoutes?.failed || []).filter(inScopeRequired),
+    ...(cloneRoutes?.skipped || []).filter(requiredSkipped),
+  ];
+  const failureContext = [...sourceFailures, ...cloneFailures];
   if (!original.length && !clone.length) {
     return {
       status: "fail",
@@ -142,8 +206,15 @@ function routeAssessment(originalRoutes, cloneRoutes) {
       coverage: "n/a",
     };
   }
-  const requiredSource = originalRecords.filter((route) => route?.inScope !== false && route?.required !== false);
-  const failedSource = requiredSource.filter((route) => !isUsableRoute(route) || route.captureStatus === "failed");
+  const requiredByPath = new Map();
+  for (const route of [...originalRecords.filter(inScopeRequired), ...sourceFailures]) {
+    const key = routePath(route.url);
+    const unresolved = !isUsableRoute(route) || route.captureStatus === "failed" || sourceFailures.includes(route);
+    const previous = requiredByPath.get(key);
+    if (!previous || unresolved) requiredByPath.set(key, { ...route, unresolved });
+  }
+  const requiredSource = [...requiredByPath.values()];
+  const failedSource = requiredSource.filter((route) => route.unresolved);
   if (!original.length || !clone.length) {
     return {
       status: "fail",
@@ -155,16 +226,21 @@ function routeAssessment(originalRoutes, cloneRoutes) {
       coverage: "n/a",
     };
   }
-  const cloneByPath = new Map(cloneRecords.map((route) => [routePath(route.url), route]));
+  const cloneByPath = new Map();
+  for (const route of [...cloneRecords, ...cloneFailures]) {
+    const key = routePath(route.url);
+    const unresolved = !isUsableRoute(route) || route.captureStatus === "failed" || cloneFailures.includes(route);
+    const previous = cloneByPath.get(key);
+    if (!previous || unresolved) cloneByPath.set(key, { ...route, unresolved });
+  }
   const required = requiredSource;
   const missing = required.filter((route) => !cloneByPath.has(routePath(route.url)));
   const failed = required.filter((route) => {
     const candidate = cloneByPath.get(routePath(route.url));
-    return candidate && (!Number.isFinite(candidate.status) || candidate.status < 200 || candidate.status >= 400);
+    return candidate && candidate.unresolved;
   });
   const explicitlyFailed = [
-    ...(cloneRoutes?.failed || []),
-    ...(cloneRoutes?.skipped || []).filter((route) => route.required === true),
+    ...cloneFailures,
   ];
   const matched = required.length - missing.length;
   const coverage = required.length ? Math.round((matched / required.length) * 100) : 100;
@@ -194,7 +270,7 @@ function actionIdentity(action, evidence) {
     route,
     type: action.type || "",
     selector: action.selector || "",
-    target: action.target || "",
+    target: action.selector ? "" : (action.target || ""),
     state: action.state || action.meta?.state || "",
   }));
 }
@@ -202,23 +278,33 @@ function actionIdentity(action, evidence) {
 function observableOutcome(action) {
   if (action.expected !== undefined) return action.expected;
   if (action.outcome !== undefined) return action.outcome;
+  const before = action.before || {};
   const after = action.after || {};
+  const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
   return {
     changed: Boolean(action.changed),
     url: routePath(after.url || ""),
-    title: after.title || "",
     activeElement: after.activeElement || "",
-    scrollY: after.scrollY ?? null,
-    bodyTextStart: after.bodyTextStart || "",
-    counts: after.counts || {},
+    scrollDelta: Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null,
+    htmlChanged: before.htmlHash && after.htmlHash ? before.htmlHash !== after.htmlHash : null,
+    countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
+      key,
+      Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),
+    ])),
   };
 }
 
 function indexedActions(evidence) {
-  return new Map((evidence?.actions || []).map((action) => [
-    actionIdentity(action, evidence),
-    JSON.stringify(stableValue(observableOutcome(action))),
-  ]));
+  const actions = new Map();
+  const duplicates = [];
+  const errors = [];
+  for (const action of evidence?.actions || []) {
+    if (action.required !== false && action.error) errors.push(action);
+    const identity = actionIdentity(action, evidence);
+    if (actions.has(identity)) duplicates.push(identity);
+    else actions.set(identity, JSON.stringify(stableValue(observableOutcome(action))));
+  }
+  return { actions, duplicates, errors };
 }
 
 function interactionAssessment(originalInteractions, cloneInteractions) {
@@ -250,8 +336,16 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
       cloneInteractive,
     };
   }
-  const originalActions = indexedActions(originalInteractions);
-  const cloneActions = indexedActions(cloneInteractions);
+  const originalIndex = indexedActions(originalInteractions);
+  const cloneIndex = indexedActions(cloneInteractions);
+  if (originalIndex.duplicates.length || cloneIndex.duplicates.length) {
+    return { status: "fail", reason: "Duplicate stable action identities make interaction evidence ambiguous." };
+  }
+  if (originalIndex.errors.length || cloneIndex.errors.length) {
+    return { status: "fail", reason: "Required interaction actions contain recorded errors." };
+  }
+  const originalActions = originalIndex.actions;
+  const cloneActions = cloneIndex.actions;
   const actionMismatch = originalActions.size !== cloneActions.size
     || [...originalActions].some(([identity, outcome]) => cloneActions.get(identity) !== outcome);
   const countMismatch = originalCanvas !== cloneCanvas || originalInteractive !== cloneInteractive;
@@ -269,35 +363,43 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
 
 function reconAssessment(original, clone) {
   if (!original?.captures?.length || !clone?.captures?.length) return { status: "not-run" };
-  const requiredViewports = original.requiredViewports || clone.requiredViewports;
-  if (!Array.isArray(requiredViewports) || requiredViewports.length === 0) {
+  const originalRequired = original.requiredViewports;
+  const cloneRequired = clone.requiredViewports;
+  if (!Array.isArray(originalRequired) || !originalRequired.length || !Array.isArray(cloneRequired) || !cloneRequired.length) {
     return { status: "manual-review", reason: "Required exact viewports were not explicitly declared." };
   }
-  const viewportKey = (viewport) => `${viewport?.width || "?"}x${viewport?.height || "?"}`;
-  const requiredKeys = new Set(requiredViewports.map(viewportKey));
+  const validViewport = (viewport) => Number.isFinite(viewport?.width) && viewport.width > 0
+    && Number.isFinite(viewport?.height) && viewport.height > 0;
+  if (![...originalRequired, ...cloneRequired].every(validViewport)) {
+    return { status: "fail", reason: "Required viewport declarations are invalid." };
+  }
+  const originalRequiredKeys = [...new Set(originalRequired.map(viewportKey))].sort();
+  const cloneRequiredKeys = [...new Set(cloneRequired.map(viewportKey))].sort();
+  if (JSON.stringify(originalRequiredKeys) !== JSON.stringify(cloneRequiredKeys)) {
+    return { status: "fail", reason: "Original and clone required viewport declarations do not match." };
+  }
+  const requiredKeys = new Set(originalRequiredKeys);
+  const exactCaptures = (evidence) => evidence.captures.filter((capture) =>
+    (capture.captureType === "exact-viewport" || capture.exactViewport === true)
+    && capture.fullPage !== true && capture.structuralEvidence !== true);
   const hasRequired = (evidence) => {
-    const exactCaptures = evidence.captures.filter((capture) => capture.fullPage !== true && capture.structuralEvidence !== true);
-    const captured = new Set(exactCaptures.map((capture) => viewportKey(capture.viewport)));
+    const captured = new Set(exactCaptures(evidence).map((capture) => viewportKey(capture.viewport)));
     return [...requiredKeys].every((key) => captured.has(key));
   };
   if (!hasRequired(original) || !hasRequired(clone)) {
     return { status: "fail", reason: "At least one required viewport lacks exact browser evidence." };
   }
-  const captureIdentity = (capture) => JSON.stringify(stableValue({
-    route: capture.route || routePath(capture.path || capture.signals?.href || ""),
-    viewport: capture.viewport || {},
-    scroll: capture.scroll || null,
-    state: capture.state || "",
-    motionPhase: capture.motionPhase || "",
-    mediaTime: capture.mediaTime ?? null,
-    deviceScaleFactor: capture.deviceScaleFactor ?? null,
-  }));
-  const originalKeys = original.captures.map(captureIdentity).sort();
-  const cloneKeys = clone.captures.map(captureIdentity).sort();
+  const originalKeys = exactCaptures(original).map(captureIdentity).sort();
+  const cloneKeys = exactCaptures(clone).map(captureIdentity).sort();
   if (JSON.stringify(originalKeys) !== JSON.stringify(cloneKeys)) {
     return { status: "fail", reason: "Original and clone capture-state identities do not match." };
   }
-  return { status: "pass", originalCaptures: original.captures.length, cloneCaptures: clone.captures.length };
+  return {
+    status: "pass",
+    originalCaptures: originalKeys.length,
+    cloneCaptures: cloneKeys.length,
+    requiredCaptureIdentities: originalKeys,
+  };
 }
 
 function skippedChecks(evidence) {
@@ -321,10 +423,10 @@ function reportFiles(files = {}) {
 }
 
 export function buildAcceptanceReport({ mode = "unspecified", original = null, clone = null, visualDiff = null, originalRoutes = null, cloneRoutes = null, originalInteractions = null, cloneInteractions = null, files = {} }) {
-  const visual = visualAssessment(visualDiff);
+  const recon = reconAssessment(original, clone);
+  const visual = visualAssessment(visualDiff, recon.requiredCaptureIdentities || []);
   const routes = routeAssessment(originalRoutes, cloneRoutes);
   const interactions = interactionAssessment(originalInteractions, cloneInteractions);
-  const recon = reconAssessment(original, clone);
   const content = { status: "manual-review" };
   const legal = { status: "manual-review" };
   const brand = { status: mode === "faithful-migration" ? "not-applicable" : "manual-review" };
@@ -404,9 +506,15 @@ function defaultOutput(args) {
 }
 
 function assertIntermediateOutput(output, project) {
-  if (!project) return;
-  const reserved = path.resolve(artifactPaths(project).acceptanceReport);
-  if (path.resolve(output) === reserved) {
+  const canonicalPath = (file) => {
+    const resolved = path.resolve(file);
+    if (fs.existsSync(resolved)) return fs.realpathSync(resolved);
+    const parent = path.dirname(resolved);
+    return path.join(fs.existsSync(parent) ? fs.realpathSync(parent) : parent, path.basename(resolved));
+  };
+  const canonicalOutput = canonicalPath(output);
+  const reserved = project ? canonicalPath(artifactPaths(project).acceptanceReport) : "";
+  if (path.basename(canonicalOutput).toLowerCase() === "acceptance-report.md" || (reserved && canonicalOutput === reserved)) {
     throw new Error(`acceptance-report.md is reserved for final acceptance; write intermediate automated evidence elsewhere.`);
   }
 }
@@ -427,7 +535,7 @@ function resolvedMode(args) {
 }
 
 export function runCompareRecon(args) {
-  if (!args.project && !args.out) throw new Error("--project is required when using the default acceptance report output.");
+  if (!args.project && !args.out) throw new Error("--project is required when using the default automated evidence output.");
   const mode = resolvedMode(args);
   const original = readOptionalJson(args.original);
   const clone = readOptionalJson(args.clone);

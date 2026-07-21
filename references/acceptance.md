@@ -39,6 +39,7 @@ For each comparable capture, record:
 
 ```json
 {
+  "captureType": "exact-viewport",
   "route": "/products/widget",
   "viewport": { "width": 1440, "height": 900 },
   "deviceScaleFactor": 1,
@@ -55,7 +56,7 @@ For each comparable capture, record:
 }
 ```
 
-The original and clone capture keys must match. Use the same browser engine when possible. Never resize one image to make mismatched dimensions comparable; fail the comparison and recapture.
+The original and clone capture-state identities must match. Exact evidence must opt in with `captureType: "exact-viewport"`; missing provenance is not exact. Use the same browser engine when possible. Never resize one image to make mismatched dimensions comparable; fail the comparison and recapture.
 
 Default exact viewport set:
 
@@ -163,6 +164,35 @@ Use pixel difference and SSIM as complementary evidence:
 - Screenshots and diff images remain necessary to locate and interpret failures.
 
 Establish tolerance from repeated original-source captures under the same contract. A universal threshold is invalid across sites, browsers, font stacks, animation, and media.
+
+Record the derivation in the visual evidence rather than supplying an unbounded label:
+
+```json
+{
+  "tolerances": {
+    "maxDiffPixelRatio": 0.012,
+    "minSsim": 0.982,
+    "source": {
+      "type": "source-repeat",
+      "sampleCount": 2,
+      "derivation": "maximum observed source-to-source variability",
+      "samples": [
+        { "id": "repeat-a-b", "capture": { "captureType": "exact-viewport", "route": "/", "viewport": { "width": 1440, "height": 900 }, "state": "default" }, "diffPixelRatio": 0.012, "ssim": 0.982 },
+        { "id": "repeat-a-c", "capture": { "captureType": "exact-viewport", "route": "/", "viewport": { "width": 1440, "height": 900 }, "state": "default" }, "diffPixelRatio": 0.009, "ssim": 0.988 }
+      ]
+    }
+  },
+  "viewports": [
+    {
+      "capture": { "captureType": "exact-viewport", "route": "/", "viewport": { "width": 1440, "height": 900 }, "state": "default" },
+      "diffPixelRatio": 0.008,
+      "ssim": 0.991
+    }
+  ]
+}
+```
+
+Every required exact capture-state identity needs one visual result. Ratios and SSIM bounds must remain in `0..1`; missing states, duplicate identities, or invalid bounds fail the automated visual gate.
 
 Interpretation rules:
 

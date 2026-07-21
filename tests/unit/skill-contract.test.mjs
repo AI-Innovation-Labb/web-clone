@@ -74,6 +74,9 @@ test("acceptance distinguishes structural recon from exact viewport evidence", (
   assert.match(acceptance, /1440x900[\s\S]*768x1024[\s\S]*390x844/);
   assert.match(acceptance, /host browser-control tool|separate Playwright viewport capture/i);
   assert.match(acceptance, /fixed\/sticky/i);
+  assert.match(acceptance, /captureType[^\n]*exact-viewport/i);
+  assert.match(acceptance, /source-repeat/i);
+  assert.match(acceptance, /capture-state identit/i);
 });
 
 test("automated comparison writes provisional evidence, not final acceptance", () => {
@@ -106,9 +109,15 @@ test("advanced references keep rights and delegation optional", () => {
 });
 
 test("static mirror is marketed only as an authorized asset mirror pending measured acceptance", () => {
-  const staticMirror = fs.readFileSync(path.join(root, "references", "static-mirror.md"), "utf8");
-  const mirrorScript = fs.readFileSync(path.join(root, "scripts", "mirror-site.mjs"), "utf8");
-  const combined = `${staticMirror}\n${mirrorScript}`;
+  const referenceText = fs.readdirSync(path.join(root, "references"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => fs.readFileSync(path.join(root, "references", name), "utf8"))
+    .join("\n");
+  const scriptText = fs.readdirSync(path.join(root, "scripts"))
+    .filter((name) => name.endsWith(".mjs"))
+    .map((name) => fs.readFileSync(path.join(root, "scripts", name), "utf8"))
+    .join("\n");
+  const combined = `${referenceText}\n${scriptText}`;
 
   assert.match(combined, /authorized static asset mirror|授权的静态资产镜像/i);
   assert.match(combined, /measured browser acceptance|浏览器验收/i);

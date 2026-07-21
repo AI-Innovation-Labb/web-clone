@@ -84,6 +84,39 @@ test("failed forced replacement leaves the existing contract intact", () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(first.root, "project.json"), "utf8")).schemaVersion, 1);
 });
 
+test("post-swap backup cleanup failure does not report a failed replacement", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-artifacts-"));
+  const input = {
+    projectDir,
+    mode: "branded-recreation",
+    urls: ["https://old.example.com"],
+    stack: "existing",
+  };
+  const first = createArtifactSet(input);
+  let cleanupAttempted = false;
+  const result = createArtifactSet({
+    ...input,
+    urls: ["https://new.example.com"],
+    force: true,
+    remove: (target, options) => {
+      if (target.includes(".backup-")) {
+        cleanupAttempted = true;
+        throw new Error("simulated cleanup failure");
+      }
+      fs.rmSync(target, options);
+    },
+  });
+
+  assert.equal(result.root, first.root);
+  assert.equal(cleanupAttempted, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(first.root, "project.json"), "utf8")).targetUrls, ["https://new.example.com"]);
+  for (const name of fs.readdirSync(path.dirname(first.root))) {
+    if (name.startsWith(`${path.basename(first.root)}.backup-`)) {
+      fs.rmSync(path.join(path.dirname(first.root), name), { recursive: true, force: true });
+    }
+  }
+});
+
 test("createArtifactSet rejects unsupported modes", () => {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-artifacts-"));
   assert.throws(

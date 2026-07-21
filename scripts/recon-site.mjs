@@ -123,7 +123,10 @@ async function collectSignals(page) {
     ];
     const legalLinks = bySelector("a[href]").filter((anchor) => /privacy|terms|legal|cookie|隐私|条款/i.test(`${anchor.href} ${text(anchor)}`))
       .map((anchor) => ({ text: text(anchor).slice(0, 240), href: anchor.href }));
-    const legalText = legalLinks.map((link) => link.text).filter(Boolean).join("\n");
+    const isLegalRoute = /\/(privacy|terms|legal|cookie|隐私|条款)(?:\/|$)/i.test(location.pathname);
+    const legalText = isLegalRoute
+      ? text(document.querySelector("main,article") || document.body).slice(0, 20000)
+      : "";
     const cssVariables = Array.from(document.styleSheets).flatMap((sheet) => {
       try {
         return Array.from(sheet.cssRules || []);
@@ -214,6 +217,11 @@ async function collectSignals(page) {
       videos,
       legalText,
       legalLinks,
+      contentStatus: {
+        copy: sections.some((section) => section.body) || bodyCopy.length ? "observed" : "pending-review",
+        media: media.length || images.length ? "observed" : "pending-review",
+        legal: isLegalRoute ? (legalText ? "observed" : "pending-review") : "not-applicable",
+      },
       cssVariables,
       fonts: Array.from(document.fonts || []).map((font) => font.family).filter(Boolean).slice(0, 40),
       images,
@@ -258,6 +266,9 @@ try {
     const screenshotPath = path.join(screenshotsDir, screenshotName);
     await page.screenshot({ path: screenshotPath, fullPage: true });
     captures.push({
+      captureType: "structural-full-page",
+      fullPage: true,
+      structuralEvidence: true,
       viewport: { width, height: 900 },
       screenshot: path.relative(outDir, screenshotPath),
       signals,

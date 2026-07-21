@@ -3,12 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
+import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
 import { isMain } from "./lib/runtime.mjs";
 
 const REDACTED = "[REDACTED]";
 const SENSITIVE_HEADER = /(^|[-_])(authorization|proxy-authorization|cookie|set-cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session)([-_]|$)/i;
-const SENSITIVE_FIELD = /(^|[-_])(authorization|cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session|password|passwd|passcode|email|e[-_]?mail|phone|mobile|private)([-_]|$)/i;
-const SAFE_CONTENT_TYPE = /^(application\/json|[^;]+\+json|application\/x-www-form-urlencoded|text\/plain|application\/graphql)(?:;|$)/i;
+const SENSITIVE_FIELD = /(^|[-_])(authorization|cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session|password|passwd|passcode|email|e[-_]?mail|phone|mobile|private|name|first[-_]?name|last[-_]?name|full[-_]?name|address|street|city|postal|zip|latitude|longitude)([-_]|$)/i;
+const SAFE_CONTENT_TYPE = /^(application\/json|[^;]+\+json|application\/x-www-form-urlencoded)(?:;|$)/i;
+const SAFE_STRUCTURED_FIELD = /^(id|slug|type|status|title|description|summary|content|body|url|href|src|alt|label|category|categories|tag|tags|items|data|results|count|total|page|pages|next|previous|locale|language|published|updated|created)$/i;
+const URL_HEADER = /^(referer|referrer|location|content-location)$/i;
 
 function normalizedSensitiveName(name) {
   return String(name).replace(/([a-z0-9])([A-Z])/g, "$1-$2");
@@ -60,8 +63,23 @@ export function parseArgs(argv) {
 export function redactHeaders(headers = {}) {
   return Object.fromEntries(Object.entries(headers).map(([name, value]) => [
     name,
-    isSensitiveHeader(name) ? REDACTED : value,
+    isSensitiveHeader(name) ? REDACTED : (URL_HEADER.test(name) ? sanitizeUrl(value) : value),
   ]));
+}
+
+export function sanitizeUrl(value) {
+  const input = String(value || "");
+  const absolute = /^https?:\/\//i.test(input);
+  try {
+    const url = new URL(input, "https://redaction.invalid");
+    url.username = "";
+    url.password = "";
+    url.hash = "";
+    for (const key of new Set(url.searchParams.keys())) url.searchParams.set(key, REDACTED);
+    return absolute ? url.href : `${url.pathname}${url.search}`;
+  } catch {
+    return REDACTED;
+  }
 }
 
 function hasSessionHeaders(headers = {}) {
@@ -89,6 +107,7 @@ export function bodyCapturePolicy({
   bytes = 0,
   maxBytes = 1_000_000,
   requestHeaders = {},
+  responseHeaders = {},
 } = {}) {
   if (!enabled) return { allowed: false, reason: "Body capture is disabled by default." };
   let target;
@@ -99,11 +118,14 @@ export function bodyCapturePolicy({
   } catch {
     return { allowed: false, reason: "A valid target and resource URL are required." };
   }
+  if (target.username || target.password || resource.username || resource.password) {
+    return { allowed: false, reason: "Credential-bearing URLs cannot be body-captured." };
+  }
   if (resource.origin !== target.origin) return { allowed: false, reason: "Body capture is limited to same-origin resources." };
   if (!patterns.some((pattern) => matchesPattern(resource, target, pattern))) {
     return { allowed: false, reason: "Resource does not match a declared public path pattern." };
   }
-  if (hasSessionHeaders(requestHeaders)) {
+  if (hasSessionHeaders(requestHeaders) || hasSessionHeaders(responseHeaders)) {
     return { allowed: false, reason: "Authenticated or session-bearing traffic cannot be body-captured." };
   }
   if (!SAFE_CONTENT_TYPE.test(contentType)) return { allowed: false, reason: "Content type is not approved for textual body capture." };
@@ -121,10 +143,11 @@ function redactScalar(value) {
 
 function redactStructured(value, key = "") {
   if (isSensitiveName(key)) return REDACTED;
-  if (Array.isArray(value)) return value.map((item) => redactStructured(item));
+  if (Array.isArray(value)) return value.map((item) => redactStructured(item, key));
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactStructured(item, name)]));
   }
+  if (key && !SAFE_STRUCTURED_FIELD.test(key)) return REDACTED;
   return typeof value === "string" ? redactScalar(value) : value;
 }
 
@@ -137,11 +160,11 @@ export function sanitizeFixtureBody(body, contentType = "") {
     if (/application\/x-www-form-urlencoded/i.test(contentType)) {
       const input = new URLSearchParams(text);
       const output = new URLSearchParams();
-      for (const [name, value] of input) output.append(name, isSensitiveName(name) ? REDACTED : redactScalar(value));
+      for (const [name, value] of input) {
+        const safe = !isSensitiveName(name) && SAFE_STRUCTURED_FIELD.test(name);
+        output.append(name, safe ? redactScalar(value) : REDACTED);
+      }
       return { safe: true, text: output.toString() };
-    }
-    if (/text\/plain|application\/graphql/i.test(contentType)) {
-      return { safe: true, text: redactScalar(text) };
     }
   } catch (error) {
     return { safe: false, text: "", reason: `Structured redaction failed: ${error.message}` };
@@ -151,7 +174,7 @@ export function sanitizeFixtureBody(body, contentType = "") {
 
 export function safeRequestEvidence(request) {
   return {
-    url: request.url(),
+    url: sanitizeUrl(request.url()),
     method: request.method(),
     resourceType: request.resourceType(),
     headers: redactHeaders(request.headers()),
@@ -172,13 +195,32 @@ export async function runNetworkCapture(args) {
   const outDir = path.resolve(args.outDir);
   const fixturesDir = path.join(outDir, "fixtures");
   fs.mkdirSync(outDir, { recursive: true });
+  const acquisitionPolicy = await fetchRobotsPolicy(args.url);
+  if (!acquisitionPolicy.allowed) {
+    throw new Error(`Acquisition blocked: ${acquisitionPolicy.reason}`);
+  }
 
   const { chromium } = loadPlaywright();
   const browser = await launchChromium(chromium);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const blockedByPolicy = [];
+  await page.route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    try {
+      const parsed = new URL(requestUrl);
+      if (parsed.origin === target.origin) {
+        const decision = evaluateRobots(acquisitionPolicy.content, `${parsed.pathname}${parsed.search}`, acquisitionPolicy.userAgent);
+        if (!decision.allowed) {
+          blockedByPolicy.push({ url: sanitizeUrl(requestUrl), reason: decision.reason });
+          await route.abort("blockedbyclient");
+          return;
+        }
+      }
+    } catch {}
+    await route.continue();
+  });
   const requests = [];
   const responses = [];
-  const requestByObject = new WeakMap();
 
   page.on("request", (request) => {
     const entry = safeRequestEvidence(request);
@@ -200,15 +242,18 @@ export async function runNetworkCapture(args) {
       entry.bodyPolicy = sanitized.safe ? policy.reason : (sanitized.reason || policy.reason);
     }
     requests.push(entry);
-    requestByObject.set(request, entry);
   });
 
-  page.on("response", async (response) => {
+  const pendingResponses = new Set();
+  let acceptingResponses = true;
+  const captureResponse = async (response) => {
     const request = response.request();
-    const headers = response.headers();
+    const headers = typeof response.allHeaders === "function"
+      ? await response.allHeaders()
+      : response.headers();
     const contentType = headers["content-type"] || "";
     const entry = {
-      url: response.url(),
+      url: sanitizeUrl(response.url()),
       status: response.status(),
       ok: response.ok(),
       method: request.method(),
@@ -230,6 +275,7 @@ export async function runNetworkCapture(args) {
           bytes: body.length,
           maxBytes: args.maxBytes,
           requestHeaders: request.headers(),
+          responseHeaders: headers,
         });
         if (!policy.allowed) entry.error = policy.reason;
         else {
@@ -248,25 +294,37 @@ export async function runNetworkCapture(args) {
       }
     }
     responses.push(entry);
-  });
+  };
+  const onResponse = (response) => {
+    if (!acceptingResponses) return;
+    const pending = captureResponse(response);
+    pendingResponses.add(pending);
+    pending.finally(() => pendingResponses.delete(pending));
+  };
+  page.on("response", onResponse);
 
   try {
     await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForLoadState("networkidle", { timeout: args.waitMs }).catch(() => {});
     if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
   } finally {
+    acceptingResponses = false;
+    page.off("response", onResponse);
+    await Promise.allSettled([...pendingResponses]);
     await browser.close();
   }
 
   const manifest = {
     label: args.label,
-    url: args.url,
+    url: sanitizeUrl(args.url),
     capturedAt: new Date().toISOString(),
     policy: {
       requestAndResponseBodies: args.captureBodyPaths.length ? "declared-public-paths-only" : "omitted",
       captureBodyPaths: args.captureBodyPaths,
       authenticatedTraffic: "blocked-from-body-capture",
+      acquisition: acquisitionPolicy,
     },
+    blockedByPolicy,
     requestCount: requests.length,
     responseCount: responses.length,
     fixtureCount: responses.filter((response) => response.fixture).length,
@@ -274,7 +332,9 @@ export async function runNetworkCapture(args) {
     responses,
   };
   const manifestFile = path.join(outDir, `${args.label}-network.json`);
-  fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  const temporary = `${manifestFile}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
+  fs.renameSync(temporary, manifestFile);
   return manifestFile;
 }
 

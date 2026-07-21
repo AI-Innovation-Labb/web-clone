@@ -59,6 +59,7 @@ export async function fetchRobotsPolicy(targetUrl, {
   userAgent = DEFAULT_USER_AGENT,
   fetchImpl = globalThis.fetch,
   timeoutMs = 8000,
+  maxBytes = 256_000,
 } = {}) {
   let target;
   try {
@@ -88,7 +89,21 @@ export async function fetchRobotsPolicy(targetUrl, {
     if (!response.ok) {
       return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: `robots.txt could not be safely established (HTTP ${response.status}).` };
     }
+    const contentType = response.headers?.get?.("content-type") || "";
+    if (!/^text\/plain(?:;|$)|^application\/robots\.txt(?:;|$)/i.test(contentType)) {
+      return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: `robots.txt has an unsafe content type: ${contentType || "missing"}.` };
+    }
+    const declaredBytes = Number(response.headers?.get?.("content-length") || 0);
+    if (declaredBytes > maxBytes) {
+      return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: "robots.txt exceeds the safe size bound." };
+    }
     const content = await response.text();
+    if (Buffer.byteLength(content) > maxBytes) {
+      return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: "robots.txt exceeds the safe size bound." };
+    }
+    if (!/^\s*(?:#.*\r?\n\s*)*user-agent\s*:/im.test(content) || /<\s*!doctype|<\s*html|<\s*form/i.test(content)) {
+      return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: "robots.txt syntax is malformed or contains an HTML challenge." };
+    }
     const decision = evaluateRobots(content, `${target.pathname}${target.search}`, userAgent);
     return {
       status: decision.allowed ? "allowed" : "blocked",

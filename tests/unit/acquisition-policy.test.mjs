@@ -44,6 +44,32 @@ test("shared robots precheck blocks a disallowed local path", async (t) => {
   assert.deepEqual(fixture.requests, ["/robots.txt"]);
 });
 
+test("robots precheck fails closed for HTML and malformed policy responses", async (t) => {
+  const htmlServer = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end("<!doctype html><title>Login</title>");
+  });
+  await new Promise((resolve) => htmlServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => htmlServer.close(resolve)));
+  const origin = `http://127.0.0.1:${htmlServer.address().port}`;
+  const html = await fetchRobotsPolicy(`${origin}/public`);
+
+  const malformed = await fetchRobotsPolicy("https://example.test/public", {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.test/robots.txt",
+      headers: new Headers({ "content-type": "text/plain" }),
+      text: async () => "this is not a robots policy",
+    }),
+  });
+
+  assert.equal(html.allowed, false);
+  assert.match(html.reason, /content type|robots/i);
+  assert.equal(malformed.allowed, false);
+  assert.match(malformed.reason, /malformed|syntax|robots/i);
+});
+
 test("route capture retries once and records the retry outcome", async () => {
   let attempts = 0;
   const recovered = await captureWithRetry(async () => {

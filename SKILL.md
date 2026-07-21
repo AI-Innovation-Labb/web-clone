@@ -91,7 +91,7 @@ node "$SKILL_DIR/scripts/interaction-probe.mjs" \
   --url "<target-url>" --out "$DOCS/interactions-original" --label original
 ```
 
-Use `network-capture.mjs` for data-driven pages, `asset-harvest.mjs` only for authorized/reusable assets, and `sourcemap-hunt.mjs` for source analysis. Store evidence paths and rights classification in the inventories.
+Use `network-capture.mjs` for public data-driven pages, `asset-harvest.mjs` only for authorized/reusable assets, and `sourcemap-hunt.mjs` for source analysis. Network bodies are omitted by default; any opted-in fixture path must be same-origin, public, bounded, structured, and redacted. Store evidence paths and rights classification in the inventories.
 
 ### 4. Classify Routes and Choose a Strategy
 
@@ -131,7 +131,7 @@ Do not improve away target behavior during faithful migration. Do not leak sourc
 
 ### 7. Run Measured Acceptance
 
-Read [acceptance.md](references/acceptance.md) before any final QA or fidelity statement. Compare original and reconstruction at identical viewport, scroll position, interaction state, media time, font readiness, device scale, and motion phase. Establish tolerances from repeated source captures; mask dynamic regions explicitly. `recon-site.mjs` full-page width captures remain structural evidence only. Capture exact `1440x900`, `768x1024`, and `390x844` viewport/state pairs, including fixed/sticky UI, with the host browser-control tool or a separate Playwright viewport capture.
+Read [acceptance.md](references/acceptance.md) before any final QA or fidelity statement. Compare original and reconstruction at identical viewport, scroll position, interaction state, media time, font readiness, device scale, and motion phase. Establish tolerances from repeated source captures; mask dynamic regions explicitly. `recon-site.mjs` full-page width captures remain structural evidence only. Capture exact `1440x900`, `768x1024`, and `390x844` viewport/state pairs, including fixed/sticky UI, with the host browser-control tool or a separate Playwright viewport capture. Mark exact records with `captureType: "exact-viewport"`; pair visual results to every required capture-state identity and store structured `source-repeat` tolerance provenance.
 
 Capture clone recon, routes, and interactions with the same configuration as the source:
 

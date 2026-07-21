@@ -165,7 +165,10 @@ async function collectPage(page) {
     const legalLinks = Array.from(document.querySelectorAll("a[href]")).filter((anchor) =>
       /privacy|terms|legal|cookie|隐私|条款/i.test(`${anchor.href} ${text(anchor)}`),
     ).map((anchor) => ({ text: text(anchor).slice(0, 240), href: anchor.href }));
-    const legalText = legalLinks.map((link) => link.text).filter(Boolean).join("\n");
+    const isLegalRoute = /\/(privacy|terms|legal|cookie|隐私|条款)(?:\/|$)/i.test(location.pathname);
+    const legalText = isLegalRoute
+      ? text(document.querySelector("main,article") || document.body).slice(0, 20000)
+      : "";
     const structuredDataTypes = Array.from(document.querySelectorAll("script[type='application/ld+json']")).flatMap((node) => {
       try {
         const value = JSON.parse(node.textContent);
@@ -198,6 +201,11 @@ async function collectPage(page) {
       videos,
       legalText,
       legalLinks,
+      contentStatus: {
+        copy: sections.some((section) => section.body) || bodyCopy.length ? "observed" : "pending-review",
+        media: media.length || document.images.length ? "observed" : "pending-review",
+        legal: isLegalRoute ? (legalText ? "observed" : "pending-review") : "not-applicable",
+      },
       h1: Array.from(document.querySelectorAll("h1")).map((node) => text(node)).filter(Boolean).slice(0, 8),
       headings,
       scrollHeight: document.documentElement.scrollHeight,
@@ -249,6 +257,22 @@ export async function runRouteCrawl(args) {
   const { chromium } = loadPlaywright();
   const browser = await launchChromium(chromium);
   const page = await browser.newPage({ viewport: { width: args.width, height: 900 }, deviceScaleFactor: 1 });
+  const blockedResources = [];
+  await page.route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    try {
+      const parsed = new URL(requestUrl);
+      if (sameSite(requestUrl, startUrl, args.allowSubdomains)) {
+        const decision = evaluateRobots(policy.content, `${parsed.pathname}${parsed.search}`, policy.userAgent);
+        if (!decision.allowed) {
+          blockedResources.push({ url: requestUrl, reason: decision.reason });
+          await route.abort("blockedbyclient");
+          return;
+        }
+      }
+    } catch {}
+    await route.continue();
+  });
   const queue = [{ url: startUrl, depth: 0, from: "" }];
   const seen = new Set();
   const routes = [];
@@ -340,6 +364,7 @@ export async function runRouteCrawl(args) {
           videos: data.videos,
           legalText: data.legalText,
           legalLinks: data.legalLinks,
+          contentStatus: data.contentStatus,
           h1: data.h1,
           headings: data.headings,
           counts: data.counts,
@@ -366,6 +391,7 @@ export async function runRouteCrawl(args) {
     routes,
     failed,
     skipped,
+    blockedResources,
   };
   return { status: result.status, jsonFile: writeResult(outDir, result), result };
 }

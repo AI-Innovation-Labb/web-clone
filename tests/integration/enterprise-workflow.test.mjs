@@ -72,6 +72,7 @@ async function exactCapture(browser, url, image, label) {
     url,
     requiredViewports: [viewport],
     captures: [{
+      captureType: "exact-viewport",
       route: "/",
       viewport,
       deviceScaleFactor: 1,
@@ -169,7 +170,20 @@ test("integrates distinct fixture evidence through success and controlled failur
   const visualFile = path.join(docs, "visual-diff.json");
   await runCli("visual-diff.mjs", ["--original", originalImage, "--clone", cloneImage, "--out", visualFile]);
   const visual = JSON.parse(await readFile(visualFile, "utf8"));
-  visual.tolerances = { maxDiffPixelRatio: 0, minSsim: 1, source: "deterministic-source-repeat" };
+  visual.capture = originalRecon.captures[0];
+  visual.tolerances = {
+    maxDiffPixelRatio: 0,
+    minSsim: 1,
+    source: {
+      type: "source-repeat",
+      sampleCount: 2,
+      derivation: "deterministic-source-repeat",
+      samples: [
+        { id: "fixture-repeat-a", capture: originalRecon.captures[0], diffPixelRatio: 0, ssim: 1 },
+        { id: "fixture-repeat-b", capture: originalRecon.captures[0], diffPixelRatio: 0, ssim: 1 },
+      ],
+    },
+  };
   await writeFile(visualFile, JSON.stringify(visual, null, 2));
 
   const evidenceFile = path.join(docs, "automated-evidence.md");

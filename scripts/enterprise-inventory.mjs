@@ -68,6 +68,7 @@ function enrichRoute(route, signals) {
     legalLinks: routeOrReconArray(route.legalLinks, recon.legalLinks),
     ownership: route.ownership || recon.ownership || "",
     reuseDecision: route.reuseDecision || recon.reuseDecision || "",
+    contentStatus: { ...(recon.contentStatus || {}), ...(route.contentStatus || {}) },
   };
 }
 

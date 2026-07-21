@@ -21,23 +21,31 @@ function resolveInstalledPlaywright({ projectDir }) {
   }
 }
 
-function timeoutAfter(ms) {
-  return new Promise((_, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Chromium launch timed out after ${ms}ms.`)), ms);
-    timer.unref?.();
+function withTimeout(promise, ms, operation) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Chromium ${operation} timed out after ${ms}ms.`)), ms);
   });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function closeWithin(browser, timeoutMs) {
+  await withTimeout(Promise.resolve().then(() => browser.close()), timeoutMs, "close");
 }
 
 async function probeBrowser({ capability, launchBrowser, timeoutMs }) {
   if (!capability?.available) return { ok: false, attempted: false, error: "Playwright package is unavailable." };
   if (!capability.chromium) return { ok: false, attempted: false, error: "Playwright did not expose Chromium." };
-  let browser;
+  const launchPromise = Promise.resolve().then(() => launchBrowser(capability.chromium));
+  let browser = null;
   try {
-    browser = await Promise.race([launchBrowser(capability.chromium), timeoutAfter(timeoutMs)]);
-    await Promise.race([browser.close(), timeoutAfter(timeoutMs)]);
+    browser = await withTimeout(launchPromise, timeoutMs, "launch");
+    await closeWithin(browser, timeoutMs);
     return { ok: true, attempted: true, error: "" };
   } catch (error) {
-    if (browser) await browser.close().catch(() => {});
+    if (!browser) {
+      launchPromise.then((lateBrowser) => closeWithin(lateBrowser, timeoutMs).catch(() => {})).catch(() => {});
+    }
     return { ok: false, attempted: true, error: error.message };
   }
 }

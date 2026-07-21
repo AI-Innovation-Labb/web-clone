@@ -13,7 +13,7 @@
 //       完整配方见 references/static-mirror.md。
 
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
-import { fetchRobotsPolicy } from "./lib/robots-policy.mjs";
+import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -75,6 +75,22 @@ const pw = loadPlaywright();
 const browser = await launchChromium(pw.chromium);
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
+const blockedByPolicy = [];
+await ctx.route("**/*", async (route) => {
+  const requestUrl = route.request().url();
+  try {
+    const parsed = new URL(requestUrl);
+    if (parsed.origin === origin) {
+      const decision = evaluateRobots(policy.content, `${parsed.pathname}${parsed.search}`, policy.userAgent);
+      if (!decision.allowed) {
+        blockedByPolicy.push({ url: requestUrl, reason: decision.reason });
+        await route.abort("blockedbyclient");
+        return;
+      }
+    }
+  } catch {}
+  await route.continue();
+});
 page.on("response", (resp) => {
   try {
     const h = resp.headers();
@@ -101,6 +117,14 @@ console.log(`▸ 捕获请求 ${all.length} 个；同源 ${ownUrls.length} 个�
 let ok = 0, fail = 0;
 const failed = [];
 for (const r of ownUrls) {
+  const parsed = new URL(r.url);
+  const decision = evaluateRobots(policy.content, `${parsed.pathname}${parsed.search}`, policy.userAgent);
+  if (!decision.allowed) {
+    fail++;
+    failed.push(`ROBOTS ${urlToLocalPath(r.url, origin)}`);
+    blockedByPolicy.push({ url: r.url, reason: decision.reason });
+    continue;
+  }
   const rel = urlToLocalPath(r.url, origin);
   const dest = path.join(siteDir, rel);
   try {
@@ -122,6 +146,7 @@ fs.writeFileSync(path.join(outRoot, "mirror-manifest.json"), `${JSON.stringify({
   status: failed.length ? "partial" : "complete",
   policy,
   requests: all,
+  blockedByPolicy,
   downloads: { succeeded: ok, failed },
 }, null, 2)}\n`);
 fs.writeFileSync(path.join(outRoot, "own-asset-urls.txt"), ownUrls.map((r) => urlToLocalPath(r.url, origin)).sort().join("\n") + "\n");

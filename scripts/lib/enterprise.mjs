@@ -21,8 +21,8 @@ export const PAGE_TYPE_MATCHERS = {
     pageType: "locations",
   },
   product: {
-    pathSegments: ["product", "products", "产品", "产品中心"],
-    keywords: ["product", "products", "产品", "产品中心"],
+    pathSegments: ["product", "products", "solutions", "产品", "产品中心"],
+    keywords: ["product", "products", "solutions", "产品", "产品中心"],
     listing: "product-listing",
     detail: "product-detail",
   },
@@ -33,8 +33,8 @@ export const PAGE_TYPE_MATCHERS = {
     detail: "article-detail",
   },
   service: {
-    pathSegments: ["service", "services", "solutions", "服务", "解决方案"],
-    keywords: ["service", "services", "solutions", "服务", "解决方案"],
+    pathSegments: ["service", "services", "服务", "解决方案"],
+    keywords: ["service", "services", "服务", "解决方案"],
     listing: "service-listing",
     detail: "service-detail",
   },
@@ -191,12 +191,36 @@ export function buildTemplateMap(routes = []) {
 }
 
 export function buildContentInventory(routes = []) {
-  const hasOwn = (route, key) => Object.prototype.hasOwnProperty.call(route, key);
   const missing = new Set();
+  if (!routes.length) missing.add("routes");
+  const rightsFor = (route, item = {}) => {
+    if (item?.rights?.status) return item.rights;
+    if (route.ownership && route.reuseDecision) {
+      return {
+        status: "reviewed",
+        ownership: route.ownership,
+        reuseDecision: route.reuseDecision,
+        provenance: item.src || item.href || item.url || route.url || "",
+      };
+    }
+    return {
+      status: "pending-review",
+      ownership: "unclassified",
+      reuseDecision: "unclassified",
+      provenance: item.src || item.href || item.url || route.url || "",
+    };
+  };
+  const withRights = (route, item) => ({ ...item, rights: rightsFor(route, item) });
   for (const route of routes) {
-    if (!hasOwn(route, "sections") && !hasOwn(route, "bodyCopy")) missing.add("copy");
-    if (!hasOwn(route, "media") && !hasOwn(route, "videos")) missing.add("media");
-    if (!hasOwn(route, "legalText") || !hasOwn(route, "legalLinks")) missing.add("legal");
+    const sections = Array.isArray(route.sections) ? route.sections : [];
+    const bodyCopy = Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []);
+    const mediaItems = [...(route.media || []), ...(route.videos || []), ...(route.images || [])];
+    const copyApplicable = route.contentStatus?.copy === "not-applicable";
+    const mediaApplicable = route.contentStatus?.media === "not-applicable";
+    const pageType = route.pageType || classifyPageType(route);
+    if (!copyApplicable && !sections.some((item) => item?.body) && !bodyCopy.some(Boolean)) missing.add("copy");
+    if (!mediaApplicable && mediaItems.length === 0) missing.add("media");
+    if (pageType === "legal" && !String(route.legalText || "").trim()) missing.add("legal");
     if (!route.ownership || !route.reuseDecision) missing.add("ownership-reuse");
     if (route.inScope !== false && route.required !== false && route.captureStatus === "failed") missing.add("required-captures");
   }
@@ -215,16 +239,20 @@ export function buildContentInventory(routes = []) {
       openGraph: route.openGraph || {},
       structuredDataTypes: Array.isArray(route.structuredDataTypes) ? route.structuredDataTypes : [],
       forms: Array.isArray(route.forms) ? route.forms : [],
-      images: Array.isArray(route.images) ? route.images : [],
+      images: (Array.isArray(route.images) ? route.images : []).map((item) => withRights(route, item)),
       downloads: Array.isArray(route.downloads) ? route.downloads : [],
-      sections: Array.isArray(route.sections) ? route.sections : [],
+      downloadItems: (Array.isArray(route.downloads) ? route.downloads : []).map((url) => withRights(route, { url })),
+      sections: (Array.isArray(route.sections) ? route.sections : []).map((item) => withRights(route, item)),
       bodyCopy: Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []),
-      media: Array.isArray(route.media) ? route.media : [],
-      videos: Array.isArray(route.videos) ? route.videos : [],
+      contentItems: (Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []))
+        .map((text) => ({ text, rights: rightsFor(route) })),
+      media: (Array.isArray(route.media) ? route.media : []).map((item) => withRights(route, item)),
+      videos: (Array.isArray(route.videos) ? route.videos : []).map((item) => withRights(route, item)),
       legalText: route.legalText || "",
-      legalLinks: Array.isArray(route.legalLinks) ? route.legalLinks : [],
+      legalLinks: (Array.isArray(route.legalLinks) ? route.legalLinks : []).map((item) => withRights(route, item)),
       ownership: route.ownership || "",
       reuseDecision: route.reuseDecision || "",
+      contentStatus: route.contentStatus || {},
     })),
   };
 }

@@ -240,6 +240,7 @@ test("reviewer composite case cannot pass with absent recon, a failed source rou
 
 test("recon pairs stable capture identities and requires every declared viewport", () => {
   const base = {
+    captureType: "exact-viewport",
     route: "/products/widget",
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
@@ -264,21 +265,62 @@ test("recon pairs stable capture identities and requires every declared viewport
 });
 
 test("visual metrics require source-derived tolerances before receiving a verdict", () => {
+  const capture = {
+    captureType: "exact-viewport",
+    route: "/",
+    viewport: { width: 1440, height: 900 },
+    state: "default",
+    deviceScaleFactor: 1,
+  };
+  const recon = { requiredViewports: [capture.viewport], captures: [capture] };
   const withoutTolerance = buildAcceptanceReport({
     mode: "faithful-migration",
+    original: recon,
+    clone: recon,
     visualDiff: { diffPixelRatio: 0, ssim: 1 },
   });
   const withTolerance = buildAcceptanceReport({
     mode: "faithful-migration",
+    original: recon,
+    clone: recon,
     visualDiff: {
+      capture,
       diffPixelRatio: 0.01,
       ssim: 0.99,
-      tolerances: { maxDiffPixelRatio: 0.02, minSsim: 0.98, source: "source-repeat-3" },
+      tolerances: {
+        maxDiffPixelRatio: 0.02,
+        minSsim: 0.98,
+        source: {
+          type: "source-repeat",
+          sampleCount: 2,
+          derivation: "max-observed-variance",
+          samples: [
+            { id: "repeat-a-b", capture, diffPixelRatio: 0.02, ssim: 0.98 },
+            { id: "repeat-a-c", capture, diffPixelRatio: 0.01, ssim: 0.99 },
+          ],
+        },
+      },
+    },
+  });
+  const withoutSamples = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: recon,
+    clone: recon,
+    visualDiff: {
+      capture,
+      diffPixelRatio: 0,
+      ssim: 1,
+      tolerances: {
+        maxDiffPixelRatio: 1,
+        minSsim: 0,
+        source: { type: "source-repeat", sampleCount: 2, derivation: "claimed-only" },
+      },
     },
   });
 
   assert.match(withoutTolerance, /Visual comparison \| manual-review \|.*tolerance/i);
   assert.match(withTolerance, /Visual comparison \| pass \|/);
+  assert.match(withoutSamples, /Visual comparison \| manual-review \|.*source-repeat/i);
 });
 
 test("compare-recon refuses to overwrite the final acceptance report", (t) => {
@@ -298,6 +340,7 @@ test("compare-recon refuses to overwrite the final acceptance report", (t) => {
 
 test("intermediate automated evidence never reports final pass while manual hard gates remain", () => {
   const capture = {
+    captureType: "exact-viewport",
     route: "/",
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
@@ -310,7 +353,24 @@ test("intermediate automated evidence never reports final pass while manual hard
     mode: "faithful-migration",
     original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [capture] },
     clone: { requiredViewports: [{ width: 1440, height: 900 }], captures: [capture] },
-    visualDiff: { diffPixelRatio: 0, ssim: 1, tolerances: { maxDiffPixelRatio: 0, minSsim: 1, source: "repeat" } },
+    visualDiff: {
+      capture,
+      diffPixelRatio: 0,
+      ssim: 1,
+      tolerances: {
+        maxDiffPixelRatio: 0,
+        minSsim: 1,
+        source: {
+          type: "source-repeat",
+          sampleCount: 2,
+          derivation: "deterministic-fixture",
+          samples: [
+            { id: "repeat-a-b", capture, diffPixelRatio: 0, ssim: 1 },
+            { id: "repeat-a-c", capture, diffPixelRatio: 0, ssim: 1 },
+          ],
+        },
+      },
+    },
     originalRoutes: { routes: [{ url: "https://original.test/", status: 200, inScope: true }] },
     cloneRoutes: { routes: [{ url: "https://clone.test/", status: 200, inScope: true }] },
     originalInteractions: { actions: [action] },
@@ -320,4 +380,153 @@ test("intermediate automated evidence never reports final pass while manual hard
   assert.match(markdown, /^# Automated Evidence/m);
   assert.match(markdown, /Automated gate status: manual-review/);
   assert.doesNotMatch(markdown, /- Status: pass/);
+});
+
+test("compare-recon cannot overwrite a final report without --project or through a symlink", (t) => {
+  const project = temporaryProject(t);
+  const docs = path.join(project, "docs", "web-clone");
+  const finalReport = path.join(docs, "acceptance-report.md");
+  const alias = path.join(project, "evidence.md");
+  fs.mkdirSync(docs, { recursive: true });
+  fs.writeFileSync(finalReport, "# Human acceptance\n");
+  fs.symlinkSync(finalReport, alias);
+
+  for (const output of [finalReport, alias]) {
+    const result = spawnSync(process.execPath, [
+      compareRecon,
+      "--mode", "faithful-migration",
+      "--out", output,
+    ], { encoding: "utf8" });
+    assert.notEqual(result.status, 0, output);
+    assert.match(result.stderr, /acceptance-report|project|reserved/i);
+    assert.equal(fs.readFileSync(finalReport, "utf8"), "# Human acceptance\n");
+  }
+});
+
+test("source failures fail route coverage regardless of their evidence container", () => {
+  const successfulSource = { url: "https://original.test/", status: 200, inScope: true, required: true };
+  const successfulClone = { url: "https://clone.test/", status: 200, inScope: true, required: true };
+  const failedSource = {
+    url: "https://original.test/products/widget",
+    status: 500,
+    inScope: true,
+    required: true,
+    captureStatus: "failed",
+    reason: "HTTP 500",
+  };
+  const skippedSource = {
+    url: "https://original.test/contact",
+    inScope: true,
+    required: true,
+    captureStatus: "skipped",
+    reason: "capture timeout",
+  };
+  const cloneRoutes = { routes: [
+    successfulClone,
+    { url: "https://clone.test/products/widget", status: 200, inScope: true, required: true },
+    { url: "https://clone.test/contact", status: 200, inScope: true, required: true },
+  ] };
+
+  for (const originalRoutes of [
+    { routes: [successfulSource], failed: [failedSource] },
+    { routes: [successfulSource], skipped: [skippedSource] },
+  ]) {
+    const markdown = buildAcceptanceReport({ mode: "faithful-migration", originalRoutes, cloneRoutes });
+    assert.match(markdown, /Route coverage \| fail/);
+  }
+});
+
+test("structural captures and asymmetric viewport declarations cannot satisfy exact recon", () => {
+  const structural = {
+    route: "/",
+    viewport: { width: 1440, height: 900 },
+    fullPage: true,
+    structuralEvidence: true,
+  };
+  const exact = { ...structural, fullPage: false, structuralEvidence: false, captureType: "exact-viewport" };
+  const structuralReport = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [structural] },
+    clone: { requiredViewports: [{ width: 1440, height: 900 }], captures: [structural] },
+  });
+  const asymmetricReport = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [exact] },
+    clone: { requiredViewports: [{ width: 390, height: 844 }], captures: [exact] },
+  });
+
+  assert.match(structuralReport, /Recon capture \| fail \|.*exact/i);
+  assert.match(asymmetricReport, /Recon capture \| fail \|.*viewport/i);
+});
+
+test("visual gates reject invalid tolerances and missing required capture states", () => {
+  const desktop = {
+    captureType: "exact-viewport",
+    route: "/",
+    viewport: { width: 1440, height: 900 },
+    state: "default",
+    deviceScaleFactor: 1,
+  };
+  const mobile = { ...desktop, viewport: { width: 390, height: 844 } };
+  const recon = { requiredViewports: [desktop.viewport, mobile.viewport], captures: [desktop, mobile] };
+  const source = {
+    type: "source-repeat",
+    sampleCount: 2,
+    derivation: "max-observed-variance",
+    samples: [
+      { id: "repeat-a-b", capture: desktop, diffPixelRatio: 0, ssim: 1 },
+      { id: "repeat-a-c", capture: desktop, diffPixelRatio: 0, ssim: 1 },
+    ],
+  };
+  const invalid = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: recon,
+    clone: recon,
+    visualDiff: { capture: desktop, diffPixelRatio: 1, ssim: 0, tolerances: { maxDiffPixelRatio: 100, minSsim: -100, source } },
+  });
+  const incomplete = buildAcceptanceReport({
+    mode: "faithful-migration",
+    original: recon,
+    clone: recon,
+    visualDiff: { capture: desktop, diffPixelRatio: 0, ssim: 1, tolerances: { maxDiffPixelRatio: 0, minSsim: 1, source } },
+  });
+
+  assert.match(invalid, /Visual comparison \| fail \|.*tolerance/i);
+  assert.match(incomplete, /Visual comparison \| fail \|.*capture|state/i);
+});
+
+test("interaction gates reject duplicate and errored actions but ignore branded copy-only differences", () => {
+  const base = {
+    route: "/",
+    type: "click",
+    selector: "#menu",
+    target: "Menu",
+    changed: true,
+    before: { url: "https://source.test/", htmlHash: "before" },
+    after: { url: "https://source.test/", htmlHash: "after", title: "Source title", bodyTextStart: "Source copy" },
+  };
+  const duplicate = buildAcceptanceReport({
+    mode: "faithful-migration",
+    originalInteractions: { actions: [base, { ...base, after: { ...base.after, htmlHash: "other" } }] },
+    cloneInteractions: { actions: [base] },
+  });
+  const errored = buildAcceptanceReport({
+    mode: "faithful-migration",
+    originalInteractions: { actions: [{ ...base, error: "click failed", changed: false }] },
+    cloneInteractions: { actions: [{ ...base, error: "click failed", changed: false }] },
+  });
+  const branded = buildAcceptanceReport({
+    mode: "branded-recreation",
+    originalInteractions: { actions: [base] },
+    cloneInteractions: { actions: [{
+      ...base,
+      target: "Navigation",
+      before: { ...base.before, url: "https://clone.test/" },
+      after: { ...base.after, url: "https://clone.test/", title: "Destination title", bodyTextStart: "Destination copy" },
+    }] },
+  });
+
+  assert.match(duplicate, /Interaction evidence \| fail \|.*duplicate/i);
+  assert.match(errored, /Interaction evidence \| fail \|.*error/i);
+  assert.match(branded, /Interaction evidence \| pass \|/);
 });

@@ -85,6 +85,37 @@ test("preflight bounds a hung Chromium launch with a timeout", async () => {
   assert.match(result.checks.browser.error, /timed out/i);
 });
 
+test("preflight closes a browser that resolves after the launch timeout", async () => {
+  let resolveLaunch;
+  let closed = false;
+  const launch = new Promise((resolve) => { resolveLaunch = resolve; });
+  const result = await runPreflight({
+    projectDir: process.cwd(),
+    resolvePlaywright: () => ({ available: true, source: "test", chromium: {} }),
+    launchBrowser: () => launch,
+    browserTimeoutMs: 10,
+  });
+  resolveLaunch({ close: async () => { closed = true; } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(result.checks.browser.ok, false);
+  assert.equal(closed, true);
+});
+
+test("preflight returns when browser close hangs", async () => {
+  const started = Date.now();
+  const result = await runPreflight({
+    projectDir: process.cwd(),
+    resolvePlaywright: () => ({ available: true, source: "test", chromium: {} }),
+    launchBrowser: async () => ({ close: async () => new Promise(() => {}) }),
+    browserTimeoutMs: 10,
+  });
+
+  assert.equal(result.checks.browser.ok, false);
+  assert.match(result.checks.browser.error, /timed out/i);
+  assert.ok(Date.now() - started < 200);
+});
+
 test("preflight --help succeeds", () => {
   const result = spawnSync(process.execPath, ["scripts/preflight.mjs", "--help"], {
     cwd: process.cwd(),
