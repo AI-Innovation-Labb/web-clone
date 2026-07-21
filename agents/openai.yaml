@@ -1,0 +1,4 @@
+interface:
+  display_name: "Enterprise Web Clone"
+  short_description: "Rebuild corporate websites with measured fidelity"
+  default_prompt: "Use $web-clone to reconstruct this corporate website with browser evidence and an acceptance report."
