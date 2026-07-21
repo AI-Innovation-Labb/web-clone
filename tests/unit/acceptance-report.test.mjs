@@ -189,3 +189,27 @@ test("asymmetric interaction evidence fails with an explicit incomplete baseline
     assert.match(markdown, /\| Interaction evidence \| fail \| Incomplete interaction baseline:/);
   }
 });
+
+test("attempted routes without successful comparable baselines fail acceptance", () => {
+  const cases = [
+    {
+      originalRoutes: { skipped: [{ url: "https://original.test/private", reason: "403" }] },
+      cloneRoutes: { failed: [{ url: "https://clone.test/private", status: 403 }] },
+    },
+    {
+      originalRoutes: { routes: [{ url: "https://original.test/products", status: 500 }] },
+      cloneRoutes: { routes: [{ url: "https://clone.test/products", status: 404 }] },
+    },
+  ];
+
+  for (const evidence of cases) {
+    const markdown = buildAcceptanceReport({
+      mode: "faithful-migration",
+      visualDiff: { diffPixelRatio: 0, ssim: 1, changedPixels: 0, totalPixels: 1 },
+      ...evidence,
+    });
+
+    assert.match(markdown, /- Status: fail/);
+    assert.match(markdown, /\| Route coverage \| fail \| No successful route baseline:/);
+  }
+});

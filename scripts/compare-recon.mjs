@@ -98,21 +98,43 @@ function visualAssessment(visualDiff) {
 function routeAssessment(originalRoutes, cloneRoutes) {
   const hasRouteEvidence = (evidence) => [evidence?.routes, evidence?.skipped, evidence?.failed]
     .some((records) => Array.isArray(records) && records.length > 0);
-  const hasOriginal = hasRouteEvidence(originalRoutes);
-  const hasClone = hasRouteEvidence(cloneRoutes);
-  if (!hasOriginal && !hasClone) {
+  const hasOriginalEvidence = hasRouteEvidence(originalRoutes);
+  const hasCloneEvidence = hasRouteEvidence(cloneRoutes);
+  if (!hasOriginalEvidence && !hasCloneEvidence) {
     return { status: "not-run", original: [], clone: [], missing: [], failed: [], coverage: "n/a" };
   }
-  const original = originalRoutes?.routes || [];
-  const clone = cloneRoutes?.routes || [];
-  if (!hasOriginal || !hasClone) {
+  const isUsableRoute = (route) => typeof route?.url === "string"
+    && route.url.length > 0
+    && Number.isFinite(route.status)
+    && route.status >= 200
+    && route.status < 400;
+  const original = (originalRoutes?.routes || []).filter(isUsableRoute);
+  const clone = (cloneRoutes?.routes || []).filter(isUsableRoute);
+  const failureContext = [
+    ...(originalRoutes?.failed || []),
+    ...(cloneRoutes?.failed || []),
+    ...(originalRoutes?.skipped || []).filter((route) => route.required === true),
+    ...(cloneRoutes?.skipped || []).filter((route) => route.required === true),
+  ];
+  if (!original.length && !clone.length) {
     return {
       status: "fail",
-      reason: "Incomplete route baseline: meaningful evidence is required for both original and clone.",
+      reason: "No successful route baseline: attempted evidence contained no comparable 2xx/3xx routes.",
       original,
       clone,
       missing: [],
-      failed: [],
+      failed: failureContext,
+      coverage: "n/a",
+    };
+  }
+  if (!original.length || !clone.length) {
+    return {
+      status: "fail",
+      reason: "Incomplete route baseline: successful comparable routes are required for both original and clone.",
+      original,
+      clone,
+      missing: [],
+      failed: failureContext,
       coverage: "n/a",
     };
   }
@@ -123,7 +145,10 @@ function routeAssessment(originalRoutes, cloneRoutes) {
     const candidate = cloneByPath.get(routePath(route.url));
     return candidate && (!Number.isFinite(candidate.status) || candidate.status < 200 || candidate.status >= 400);
   });
-  const explicitlyFailed = (cloneRoutes?.skipped || []).filter((route) => route.required === true);
+  const explicitlyFailed = [
+    ...(cloneRoutes?.failed || []),
+    ...(cloneRoutes?.skipped || []).filter((route) => route.required === true),
+  ];
   const matched = required.length - missing.length;
   const coverage = required.length ? Math.round((matched / required.length) * 100) : 100;
   return {
