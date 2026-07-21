@@ -20,8 +20,10 @@ const contentTypes = {
 };
 
 async function startFixtureServer() {
+  const requests = [];
   const server = createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url || "/", "http://fixture.invalid").pathname);
+    requests.push({ method: request.method || "", pathname });
     const relative = pathname.endsWith("/")
       ? `${pathname}index.html`
       : path.extname(pathname) ? pathname : `${pathname}/index.html`;
@@ -47,6 +49,7 @@ async function startFixtureServer() {
   const address = server.address();
   return {
     server,
+    requests,
     url: `http://127.0.0.1:${address.port}`,
   };
 }
@@ -60,12 +63,17 @@ async function runCli(script, args) {
 }
 
 test("runs the enterprise workflow against a deterministic local corporate site", async (t) => {
-  const { server, url } = await startFixtureServer();
-  const projectDir = await mkdtemp(path.join(os.tmpdir(), "web-clone-enterprise-workflow-"));
+  const { server, requests, url } = await startFixtureServer();
+  let projectDir = "";
   t.after(async () => {
-    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    await rm(projectDir, { recursive: true, force: true });
+    const results = await Promise.allSettled([
+      new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+      projectDir ? rm(projectDir, { recursive: true, force: true }) : Promise.resolve(),
+    ]);
+    const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+    if (failures.length) throw new AggregateError(failures, "Fixture cleanup failed");
   });
+  projectDir = await mkdtemp(path.join(os.tmpdir(), "web-clone-enterprise-workflow-"));
 
   const preflight = await runCli("preflight.mjs", ["--project", projectDir, "--json"]);
   assert.equal(JSON.parse(preflight.stdout).ok, true, preflight.stderr);
@@ -123,11 +131,23 @@ test("runs the enterprise workflow against a deterministic local corporate site"
   assert.ok(templateMap.templates.length >= 2);
   assert.ok(routeMap.routes.every((route) => route.canonical.startsWith(url) && route.metaDescription && route.openGraph["og:title"] && route.structuredDataTypes.length));
   assert.ok(routeMap.routes.some((route) => route.images.some((image) => image.src === `${url}/assets/operations.svg`)));
-  assert.ok(interactions.actions.some((action) => action.type === "click" && action.changed));
+  const mobileMenu = interactions.actions.find((action) => action.type === "click" && action.selector === "#mobile-menu-toggle");
+  const accordion = interactions.actions.find((action) => action.type === "click" && action.selector === "#faq-where");
+  const middleScroll = interactions.actions.find((action) => action.type === "scroll" && action.target === "middle");
+  assert.ok(mobileMenu, "Expected a mobile menu click action.");
+  assert.notEqual(mobileMenu.before.htmlHash, mobileMenu.after.htmlHash);
+  assert.ok(accordion, "Expected an accordion summary click action.");
+  assert.notEqual(accordion.before.htmlHash, accordion.after.htmlHash);
+  assert.ok(middleScroll, "Expected a middle scroll action.");
+  assert.notEqual(middleScroll.before.htmlHash, middleScroll.after.htmlHash);
   assert.ok(contactInteractions.actions.some((action) => action.target === "Send message" && action.changed));
   assert.equal(contactInteractions.network.length, 0);
+  assert.ok(requests.length > 0);
+  assert.ok(requests.every((request) => ["GET", "HEAD"].includes(request.method)), JSON.stringify(requests));
   assert.equal(visual.diffPixelRatio, 0);
   assert.ok(visual.ssim >= 0.999);
   assert.match(report, /Measured evidence/);
-  assert.match(audit, /Scanned files/);
+  const scannedFiles = audit.match(/^- Scanned files: (\d+)$/m);
+  assert.ok(scannedFiles, audit);
+  assert.ok(Number(scannedFiles[1]) > 0);
 });
