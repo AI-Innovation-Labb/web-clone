@@ -14,9 +14,8 @@ export function normalizeObservableState({ actedTarget = {}, overlays = [], inte
   return stableValue({
     actedTarget: {
       type: actedTarget.type || "",
-      tag: actedTarget.tag || "",
-      role: actedTarget.role || "",
-      inputType: actedTarget.inputType || "",
+      controlKey: actedTarget.controlKey || "",
+      state: stableValue(actedTarget.state || {}),
     },
     overlays: normalizedEntries(overlays),
     interactiveStates: normalizedEntries(interactiveStates),

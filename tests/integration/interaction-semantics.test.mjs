@@ -44,3 +44,24 @@ test("probe semantic state ignores decorative DOM but detects interactive state 
   assert.notEqual(source.semanticHash, different.semanticHash);
   assert.notEqual(source.semanticHash, invisible.semanticHash);
 });
+
+test("probe semantic state binds post-action state to the acted control identity", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-control-key-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const source = await serve(t, `<!doctype html><body>
+    <button aria-expanded="false">Source trigger</button><button aria-expanded="false">Source other</button>
+    <script>document.querySelectorAll('button')[0].onclick=event=>event.currentTarget.setAttribute('aria-expanded','true')</script>
+  </body>`);
+  const wrongTarget = await serve(t, `<!doctype html><body>
+    <button aria-expanded="false">Clone other</button><button aria-expanded="false">Clone trigger</button>
+    <script>document.querySelectorAll('button')[0].onclick=()=>document.querySelectorAll('button')[1].setAttribute('aria-expanded','true')</script>
+  </body>`);
+  const [expected, actual] = await Promise.all([
+    probe(source, path.join(workspace, "source")),
+    probe(wrongTarget, path.join(workspace, "wrong-target")),
+  ]);
+
+  assert.match(expected.semanticState.actedTarget.controlKey, /^interactive:1:button:/);
+  assert.equal(expected.semanticState.actedTarget.state.attributes["aria-expanded"], "true");
+  assert.notEqual(expected.semanticHash, actual.semanticHash);
+});

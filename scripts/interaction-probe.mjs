@@ -129,20 +129,34 @@ async function hashSnapshot(page, state) {
       const hit = document.elementFromPoint(x, y);
       return Boolean(hit && (hit === node || node.contains(hit) || hit.contains(node)));
     };
-    const describe = (node) => {
+    const interactiveNodes = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]"));
+    const controlKeyFor = (node) => {
+      const tag = node.tagName.toLowerCase();
+      const role = node.getAttribute("role") || "none";
+      const inputType = node.getAttribute("type") || "none";
+      return `interactive:${interactiveNodes.indexOf(node) + 1}:${tag}:${role}:${inputType}`;
+    };
+    const describe = (node, controlKey = "") => {
       const attributes = Object.fromEntries(semanticAttributes
         .filter((name) => node.hasAttribute(name))
         .map((name) => [name, node.getAttribute(name) || true]));
+      const native = {};
+      if ("checked" in node) native.checked = Boolean(node.checked);
+      if ("open" in node) native.open = Boolean(node.open);
+      if ("selected" in node) native.selected = Boolean(node.selected);
+      if ("disabled" in node) native.disabled = Boolean(node.disabled);
       return {
+        controlKey,
         tag: node.tagName.toLowerCase(),
         role: node.getAttribute("role") || "",
         inputType: node.getAttribute("type") || "",
         visible: visible(node),
         attributes,
+        native,
       };
     };
     const overlays = Array.from(document.querySelectorAll("dialog,[role='dialog'],[aria-modal='true'],[popover],.popover,.modal,.drawer,.menu,[role='menu']")).map(describe);
-    const interactiveStates = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]")).map(describe);
+    const interactiveStates = interactiveNodes.map((node) => describe(node, controlKeyFor(node)));
     return { htmlHash: hash(html), observableState: { overlays, interactiveStates } };
   });
   const observableState = normalizeObservableState(hashes.observableState);
@@ -175,7 +189,8 @@ async function candidates(page) {
       const style = getComputedStyle(node);
       return rect.width >= 8 && rect.height >= 8 && style.visibility !== "hidden" && style.display !== "none";
     };
-    const interactive = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]"))
+    const interactiveNodes = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]"));
+    const interactive = interactiveNodes
       .filter(visible)
       .slice(0, 80)
       .map((node) => {
@@ -188,6 +203,7 @@ async function candidates(page) {
           tag,
           type: node.getAttribute("type") || "",
           role: node.getAttribute("role") || "",
+          controlKey: `interactive:${interactiveNodes.indexOf(node) + 1}:${tag}:${node.getAttribute("role") || "none"}:${node.getAttribute("type") || "none"}`,
           href,
           text: text(node).slice(0, 120),
           ariaLabel: node.getAttribute("aria-label") || "",
@@ -264,7 +280,11 @@ async function captureAction(page, outDir, index, action, before) {
   const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
   const observableState = normalizeObservableState({
     ...after.observableState,
-    actedTarget: { type: action.type, tag: action.meta?.tag || "", role: action.meta?.role || "", inputType: action.meta?.type || "" },
+    actedTarget: {
+      type: action.type,
+      controlKey: action.meta?.controlKey || "",
+      state: after.observableState.interactiveStates.find((item) => item.controlKey === action.meta?.controlKey) || {},
+    },
   });
   const observable = {
     changed: hasChanged(before, after),

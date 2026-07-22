@@ -88,8 +88,8 @@ test("content inventory retains copy, media, legal, and rights classification wh
     url: "https://x.test/privacy",
     title: "Privacy",
     h1: ["Privacy"],
-    sections: [{ heading: "Use of data", body: "We use data only as described." }],
-    bodyCopy: ["Effective date: 2026-01-01"],
+    sections: [{ heading: "Use of data", body: "We use data only as described.", sourceEvidence: "capture:privacy:section-1" }],
+    bodyCopy: [{ text: "Effective date: 2026-01-01", sourceEvidence: "capture:privacy:body-1" }],
     media: [{ src: "/intro.mp4", type: "video/mp4", caption: "Introduction" }],
     videos: [{ src: "/intro.mp4", transcript: "/intro.txt" }],
     legalText: "Approved privacy notice",
@@ -192,7 +192,7 @@ test("rights follow approved enums and keep not-applicable items non-blocking", 
     assert.equal(inventory.items[0].images[0].rights.status, reuseDecision === "pending-user-input" ? "pending-review" : "reviewed", reuseDecision);
   }
   const notApplicable = buildContentInventory([{
-    url: "https://x.test/products/widget", sections: [{ body: "Copy" }], bodyCopy: ["Copy"],
+    url: "https://x.test/products/widget", sections: [{ body: "Copy", sourceEvidence: "capture:section-1" }], bodyCopy: [{ text: "Copy", sourceEvidence: "capture:body-1" }],
     images: [{ src: "/external.png", rights: { status: "not-applicable", applicability: "not-applicable", provenance: "/external.png" } }],
     contentStatus: { copy: "observed", media: "observed" }, ownership: "owned", reuseDecision: "rewrite",
   }]);
@@ -208,16 +208,58 @@ test("rights follow approved enums and keep not-applicable items non-blocking", 
 });
 
 test("explicit reviewed items can complete without route defaults", () => {
-  const rights = { status: "reviewed", ownership: "licensed", reuseDecision: "rewrite", provenance: "license-register-3", applicability: "applicable" };
+  const rights = (provenance) => ({ status: "reviewed", ownership: "licensed", reuseDecision: "rewrite", provenance, applicability: "applicable" });
   const inventory = buildContentInventory([{
     url: "https://x.test/products/widget",
-    sections: [{ body: "Copy", rights }], bodyCopy: [{ text: "Copy", rights }],
-    images: [{ src: "/widget.png", rights }], media: [{ src: "/demo.mp4", rights }],
-    downloads: [{ url: "/guide.pdf", rights }], legalLinks: [{ href: "/terms", rights }],
+    sections: [{ body: "Copy", rights: rights("capture:section-1") }], bodyCopy: [{ text: "Copy", rights: rights("capture:body-1") }],
+    images: [{ src: "/widget.png", rights: rights("asset:widget-image") }], media: [{ src: "/demo.mp4", rights: rights("asset:demo-video") }],
+    downloads: [{ url: "/guide.pdf", rights: rights("asset:guide-download") }], legalLinks: [{ href: "/terms", rights: rights("capture:terms-link") }],
     contentStatus: { copy: "observed", media: "observed" },
   }]);
 
   assert.equal(inventory.status, "complete");
+});
+
+test("reviewed rights require item-specific provenance except explicit route-content records", () => {
+  const reviewed = { status: "reviewed", ownership: "owned", reuseDecision: "reuse", applicability: "applicable" };
+  const base = {
+    url: "https://x.test/products/widget",
+    contentStatus: { copy: "observed", media: "observed" },
+    sections: [{ body: "Copy", rights: reviewed }],
+    bodyCopy: [{ text: "Body", rights: reviewed }],
+    images: [{ alt: "Product", rights: reviewed }],
+    media: [{ type: "video/mp4", rights: reviewed }],
+    downloads: [{ name: "Guide", rights: reviewed }],
+  };
+  const missing = buildContentInventory([base]);
+
+  assert.notEqual(missing.status, "complete");
+  assert.ok(missing.missingAreas.includes("ownership-reuse"));
+  assert.equal(missing.items[0].sections[0].rights.status, "pending-review");
+  assert.equal(missing.items[0].images[0].rights.status, "pending-review");
+
+  const routeFallback = buildContentInventory([{
+    ...base,
+    sections: [{ kind: "route-content", body: "Copy", rights: reviewed }],
+    bodyCopy: [{ kind: "route-content", text: "Body", rights: reviewed }],
+    images: [{ src: "/widget.png", rights: { ...reviewed, provenance: "/products/widget" } }],
+    media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
+    downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
+  }]);
+  assert.notEqual(routeFallback.status, "complete");
+  assert.equal(routeFallback.items[0].images[0].rights.status, "pending-review");
+
+  const routeContent = buildContentInventory([{
+    ...base,
+    sections: [{ kind: "route-content", body: "Copy", rights: reviewed }],
+    bodyCopy: [{ kind: "route-content", text: "Body", rights: reviewed }],
+    images: [{ src: "/widget.png", rights: { ...reviewed, provenance: "asset:widget" } }],
+    media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
+    downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
+  }]);
+  assert.equal(routeContent.status, "complete");
+  assert.equal(routeContent.items[0].sections[0].rights.provenance, "https://x.test/products/widget");
+  assert.equal(routeContent.items[0].contentItems[0].rights.provenance, "https://x.test/products/widget");
 });
 
 test("legal priority recognizes compound policies before company pages without broad title matching", () => {
@@ -226,6 +268,10 @@ test("legal priority recognizes compound policies before company pages without b
   for (const pathname of ["/blog/privacy-policy-guide", "/products/cookie-policy", "/products/terms"]) {
     assert.notEqual(classifyPageType({ pathname, title: "Product guide", h1: ["Product guide"] }), "legal", pathname);
   }
+  assert.equal(isLegalPage({ pathname: "/blog/privacy-policy-guide", title: "Privacy Policy", h1: ["Privacy Policy"] }), false);
+  assert.equal(isLegalPage({ pathname: "/products/cookie-policy", title: "Cookie Policy", h1: ["Cookie Policy"] }), false);
+  assert.equal(isLegalPage({ pathname: "/company/privacy-policy", title: "Privacy Policy", h1: ["Privacy Policy"] }), true);
+  assert.equal(isLegalPage({ pathname: "/policies/data", title: "Not a policy", h1: ["Privacy Policy"] }), true);
 });
 
 test("a pending per-item rights record prevents a reviewed aggregate", () => {

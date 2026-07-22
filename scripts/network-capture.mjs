@@ -77,7 +77,9 @@ function looksLikeUrlBearingValue(value) {
 }
 
 export function sanitizeUrl(value) {
-  const input = String(value || "");
+  if (typeof value !== "string" || !value) return REDACTED;
+  const input = value;
+  if (/%(?:25)?(?:3f|23)/i.test(input)) return REDACTED;
   const absolute = /^https?:\/\//i.test(input);
   try {
     const url = new URL(input, "https://redaction.invalid");
@@ -101,7 +103,10 @@ function sanitizeUrlBearingHeader(value) {
 }
 
 function sanitizeUrlToken(token) {
-  return /^https?:\/\//i.test(token) || token.startsWith("/") ? sanitizeUrl(token) : token;
+  if (!/^https?:\/\//i.test(token) && !token.startsWith("/")) return token;
+  const punctuation = token.match(/[),;]+$/)?.[0] || "";
+  const urlToken = punctuation ? token.slice(0, -punctuation.length) : token;
+  return `${sanitizeUrl(urlToken)}${punctuation}`;
 }
 
 export function credentialUrlPolicy(value) {

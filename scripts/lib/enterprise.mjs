@@ -179,7 +179,9 @@ export function classifyPageType(route = {}) {
 export function isLegalPage(route = {}) {
   const segments = normalizedSegments(routePathname(route));
   const basename = segments.at(-1) || "";
-  if (LEGAL_PATH_SEGMENTS.has(basename) && !segments.slice(0, -1).some((segment) => NON_DOCUMENT_CONTEXT.has(segment))) return true;
+  const hasNonDocumentContext = segments.some((segment) => NON_DOCUMENT_CONTEXT.has(segment));
+  if (LEGAL_PATH_SEGMENTS.has(basename) && !hasNonDocumentContext) return true;
+  if (hasNonDocumentContext) return false;
   const headings = Array.isArray(route?.h1) ? route.h1 : [route?.h1];
   return [route?.title, ...headings].filter(Boolean).some((value) => LEGAL_DOCUMENT_TEXT.has(String(value).trim().toLowerCase()));
 }
@@ -210,11 +212,22 @@ export function buildTemplateMap(routes = []) {
 export function buildContentInventory(routes = []) {
   const missing = new Set();
   if (!routes.length) missing.add("routes");
+  const isRouteProvenance = (provenance, routeUrl) => {
+    if (!provenance || !routeUrl) return false;
+    try {
+      return new URL(provenance, routeUrl).href === new URL(routeUrl).href;
+    } catch {
+      return provenance === routeUrl;
+    }
+  };
   const rightsFor = (route, item = {}) => {
     const supplied = item?.rights || {};
     const ownership = supplied.ownership || route.ownership || "unknown";
     const reuseDecision = supplied.reuseDecision || route.reuseDecision || "pending-user-input";
-    const provenance = supplied.provenance || item.src || item.href || item.url || route.url || "";
+    const itemProvenance = supplied.provenance || item.sourceEvidence || item.src || item.href || item.url || item.sourceUrl || "";
+    const provenance = item.kind === "route-content"
+      ? (itemProvenance || route.url || "")
+      : (isRouteProvenance(itemProvenance, route.url) ? "" : itemProvenance);
     const applicability = supplied.applicability || "applicable";
     if (supplied.status === "not-applicable" && applicability === "not-applicable") {
       return {
@@ -258,7 +271,7 @@ export function buildContentInventory(routes = []) {
     ...(Array.isArray(route.images) ? route.images : []),
     ...downloadItemsFor(route),
     ...(Array.isArray(route.legalLinks) ? route.legalLinks : []),
-    ...(route.legalText ? [{ text: route.legalText, rights: route.legalRights }] : []),
+    ...(route.legalText ? [{ kind: "route-content", text: route.legalText, rights: route.legalRights }] : []),
   ];
   const withRights = (route, item) => ({ ...item, rights: rightsFor(route, item) });
   for (const route of routes) {

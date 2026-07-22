@@ -4,6 +4,7 @@ import {
   bodyCapturePolicy,
   credentialUrlPolicy,
   redactHeaders,
+  sanitizeUrl,
   sanitizeFixtureBody,
   safeRequestEvidence,
 } from "../../scripts/network-capture.mjs";
@@ -129,6 +130,32 @@ test("scans compound header values for URL tokens while preserving opaque metada
   assert.doesNotMatch(JSON.stringify(headers), /csp-secret|report-secret|relative-secret|person@example\.com/);
   assert.match(headers["content-security-policy-report-only"], /<build-123>/);
   assert.match(headers["x-mixed"], /<build-123>/);
+});
+
+test("fails closed for encoded URL delimiters and preserves compound header punctuation", () => {
+  const values = [
+    "https://example.test/report%3Ftoken%3Dsingle-secret",
+    "/report%23email%3Dperson%40example.com",
+    "https://example.test/report%253Fsignature%253Ddouble-secret",
+    "/report%2523token%253Ddouble-token",
+  ];
+  for (const value of values) assert.equal(sanitizeUrl(value), "[REDACTED]", value);
+
+  const headers = redactHeaders({
+    "content-security-policy": "report-uri https://example.test/csp%3Ftoken%3Dcsp-secret); report-to /report%2523email%253Dperson%2540example.com, next",
+  });
+
+  assert.doesNotMatch(JSON.stringify(headers), /csp-secret|person(?:%2540|@)example\.com/);
+  assert.match(headers["content-security-policy"], /\[REDACTED\]\);/);
+  assert.match(headers["content-security-policy"], /\[REDACTED\], next/);
+});
+
+test("redacts null and non-string URL schema values instead of coercing them to a path", () => {
+  const fixture = sanitizeFixtureBody(JSON.stringify({ url: null, href: 42, src: false }), "application/json");
+  const value = JSON.parse(fixture.text);
+
+  assert.deepEqual(value, { url: "[REDACTED]", href: "[REDACTED]", src: "[REDACTED]" });
+  assert.doesNotMatch(fixture.text, /\"\/\"/);
 });
 
 test("only permits schema-valid machine scalar fixture values", () => {
