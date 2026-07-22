@@ -101,6 +101,24 @@ test("probe semantic delta binds an acted target to its controlled overlay", asy
     probe(source, path.join(workspace, "source")),
     probe(wrongOverlay, path.join(workspace, "wrong")),
   ]);
-  assert.equal(expected.semanticState.overlays[0].binding, "controlled-by-acted-target");
+  assert.equal(expected.semanticState.overlays[0].binding, "controlled-overlay");
   assert.notEqual(expected.semanticHash, actual.semanticHash);
+});
+
+test("controlled overlay transitions ignore ids and decorative dialogs but retain close and wrong-target deltas", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-overlay-transition-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const open = (id, extra = "") => `<!doctype html><body>${extra}<button aria-controls="${id}">Open</button><dialog id="${id}">Panel</dialog><script>document.querySelector('button').onclick=()=>document.getElementById('${id}').showModal()</script></body>`;
+  const source = await serve(t, open("source-panel"));
+  const equivalent = await serve(t, open("clone-panel", "<dialog>Decorative</dialog>"));
+  const close = await serve(t, "<!doctype html><body><button aria-controls=panel>Close</button><dialog id=panel open>Panel</dialog><script>document.querySelector('button').onclick=()=>panel.remove()</script></body>");
+  const unchanged = await serve(t, "<!doctype html><body><button aria-controls=panel>Close</button><dialog id=panel open>Panel</dialog><script>document.querySelector('button').onclick=()=>{}</script></body>");
+  const [expected, same, removed, stable] = await Promise.all([
+    probe(source, path.join(workspace, "source")), probe(equivalent, path.join(workspace, "equivalent")),
+    probe(close, path.join(workspace, "removed")), probe(unchanged, path.join(workspace, "stable")),
+  ]);
+  assert.equal(expected.semanticHash, same.semanticHash);
+  assert.equal(expected.semanticState.overlays[0].binding, "controlled-overlay");
+  assert.equal(removed.semanticState.overlays[0].removed, true);
+  assert.notEqual(removed.semanticHash, stable.semanticHash);
 });

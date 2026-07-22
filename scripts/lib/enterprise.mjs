@@ -110,12 +110,9 @@ const REVIEWED_REUSE = new Set(["reuse", "rewrite", "replace", "omit"]);
 const RIGHTS_STATUS = new Set(["reviewed", "pending-review", "not-applicable"]);
 const LEGAL_PATH_SEGMENTS = new Set(["privacy", "privacy-policy", "terms", "terms-of-service", "terms-and-conditions", "legal", "cookie-policy", "cookies", "隐私", "隐私政策", "服务条款", "使用条款", "法律声明"]);
 const LEGAL_DOCUMENT_TEXT = new Set(["privacy policy", "terms of service", "terms and conditions", "cookie policy", "legal notice", "隐私政策", "服务条款", "使用条款", "法律声明"]);
-const CONTENT_FAMILY_CONTEXT = new Set([
-  "product", "products", "solutions", "service", "services", "news", "blog", "insights", "articles",
-  "resource", "resources", "industry", "industries", "case-study", "case-studies", "customer", "customers",
-  "career", "careers", "jobs", "guide", "guides", "best-practices",
-]);
-const DOCUMENT_CONTEXT = new Set(["policy", "policies", "legal", "company", "about", "about-us"]);
+const CONTENT_FAMILY_CONTEXT = new Set(["product", "article", "service", "resource", "industry", "caseStudy", "careers"]
+  .flatMap((name) => PAGE_TYPE_MATCHERS[name].pathSegments));
+const DOCUMENT_CONTEXT = new Set(["policy", "policies", "legal", "company", "about", "about-us", "公司"]);
 
 function routePathname(route) {
   if (route?.pathname) return String(route.pathname);
@@ -219,10 +216,26 @@ export function buildContentInventory(routes = []) {
   if (!routes.length) missing.add("routes");
   const canonicalRouteIdentity = (value, routeUrl) => {
     if (!value || !routeUrl) return "";
+    if (/%(?![\da-f]{2})/i.test(String(value))) return "";
     try {
       const url = new URL(value, routeUrl);
+      const normalizePath = (pathname) => {
+        let current = pathname;
+        while (true) {
+          if (/%(?![\da-f]{2})/i.test(current)) return "";
+          const next = current.replace(/%25|%([\da-f]{2})/gi, (match, hex) => {
+            if (match.toLowerCase() === "%25") return "%";
+            const character = String.fromCharCode(Number.parseInt(hex, 16));
+            return /^[a-z0-9\-._~]$/i.test(character) ? character : match.toUpperCase();
+          });
+          if (next === current) return current;
+          current = next;
+        }
+      };
       url.search = "";
       url.hash = "";
+      url.pathname = normalizePath(url.pathname);
+      if (!url.pathname) return "";
       url.pathname = url.pathname.replace(/\/+$/, "") || "/";
       return `${url.protocol}//${url.host}${url.pathname}`;
     } catch {
@@ -238,9 +251,11 @@ export function buildContentInventory(routes = []) {
     const ownership = supplied.ownership || route.ownership || "unknown";
     const reuseDecision = supplied.reuseDecision || route.reuseDecision || "pending-user-input";
     const itemProvenance = supplied.provenance || item.sourceEvidence || item.src || item.href || item.url || item.sourceUrl || "";
+    const urlLike = /^(?:https?:)?\/\//i.test(itemProvenance) || String(itemProvenance).startsWith("/");
+    const validProvenance = !urlLike || Boolean(canonicalRouteIdentity(itemProvenance, route.url));
     const provenance = item.__routeContent === true
       ? (itemProvenance || route.url || "")
-      : (isRouteProvenance(itemProvenance, route.url) ? "" : itemProvenance);
+      : (!validProvenance || isRouteProvenance(itemProvenance, route.url) ? "" : itemProvenance);
     const applicability = supplied.applicability || "applicable";
     if (supplied.status === "not-applicable" && applicability === "not-applicable") {
       return {
@@ -276,8 +291,10 @@ export function buildContentInventory(routes = []) {
     .map((item) => typeof item === "object" ? item : { text: item });
   const downloadItemsFor = (route) => (Array.isArray(route.downloads) ? route.downloads : [])
     .map((item) => typeof item === "object" ? item : { url: item });
-  const routeContentItemsFor = (route) => route.legalText
-    ? [{ __routeContent: true, kind: "route-content", text: route.legalText, rights: route.legalRights }]
+  const routeTextItemsFor = (route) => route.legalText
+    ? [isLegalPage(route)
+      ? { __routeContent: true, kind: "route-content", text: route.legalText, rights: route.legalRights }
+      : { text: route.legalText, rights: route.legalRights }]
     : [];
   const normalizedItemsFor = (route) => [
     ...(Array.isArray(route.sections) ? route.sections : []),
@@ -287,7 +304,7 @@ export function buildContentInventory(routes = []) {
     ...(Array.isArray(route.images) ? route.images : []),
     ...downloadItemsFor(route),
     ...(Array.isArray(route.legalLinks) ? route.legalLinks : []),
-    ...routeContentItemsFor(route),
+    ...routeTextItemsFor(route),
   ];
   const withRights = (route, item) => {
     const { __routeContent, ...publicItem } = item;
@@ -332,7 +349,8 @@ export function buildContentInventory(routes = []) {
       contentItems: contentItemsFor(route).map((item) => withRights(route, item)),
       media: (Array.isArray(route.media) ? route.media : []).map((item) => withRights(route, item)),
       videos: (Array.isArray(route.videos) ? route.videos : []).map((item) => withRights(route, item)),
-      routeContentItems: routeContentItemsFor(route).map((item) => withRights(route, item)),
+      routeContentItems: routeTextItemsFor(route).filter((item) => item.__routeContent).map((item) => withRights(route, item)),
+      legalTextItems: routeTextItemsFor(route).map((item) => withRights(route, item)),
       legalText: route.legalText || "",
       legalLinks: (Array.isArray(route.legalLinks) ? route.legalLinks : []).map((item) => withRights(route, item)),
       ownership: route.ownership || "",

@@ -129,7 +129,7 @@ async function hashSnapshot(page, state) {
       const hit = document.elementFromPoint(x, y);
       return Boolean(hit && (hit === node || node.contains(hit) || hit.contains(node)));
     };
-    const describe = (node, overlayKey = "") => {
+    const describe = (node, matchKey = "", kind = "") => {
       const attributes = Object.fromEntries(semanticAttributes
         .filter((name) => node.hasAttribute(name))
         .map((name) => [name, node.getAttribute(name) || true]));
@@ -139,22 +139,26 @@ async function hashSnapshot(page, state) {
       if ("selected" in node) native.selected = Boolean(node.selected);
       if ("disabled" in node) native.disabled = Boolean(node.disabled);
       return {
-        overlayKey,
+        matchKey,
         controlId: node.id || "",
-        tag: node.tagName.toLowerCase(),
-        role: node.getAttribute("role") || "",
-        inputType: node.getAttribute("type") || "",
+        kind,
         visible: visible(node),
         attributes,
         native,
       };
     };
     const overlayNodes = Array.from(document.querySelectorAll("dialog,[role='dialog'],[aria-modal='true'],[popover],.popover,.modal,.drawer,.menu,[role='menu']"));
+    const domPath = (node) => {
+      const parts = [];
+      for (let current = node; current && current.parentElement && parts.length < 6; current = current.parentElement) {
+        const siblings = Array.from(current.parentElement.children).filter((candidate) => candidate.tagName === current.tagName);
+        parts.unshift(`${current.tagName.toLowerCase()}:${siblings.indexOf(current) + 1}`);
+      }
+      return parts.join(">");
+    };
     const overlays = overlayNodes.map((node) => {
       const kind = node.getAttribute("role") || node.tagName.toLowerCase();
-      const ordinal = overlayNodes.filter((candidate, index) => index <= overlayNodes.indexOf(node)
-        && (candidate.getAttribute("role") || candidate.tagName.toLowerCase()) === kind).length;
-      return describe(node, `overlay:${kind}:${ordinal}`);
+      return describe(node, node.id ? `id:${node.id}` : `path:${domPath(node)}`, kind);
     });
     return { htmlHash: hash(html), observableState: { overlays } };
   });
@@ -289,15 +293,25 @@ async function captureAction(page, outDir, index, action, before) {
     if ("disabled" in node) native.disabled = Boolean(node.disabled);
     return { tag: node.tagName.toLowerCase(), role: node.getAttribute("role") || "", inputType: node.getAttribute("type") || "", visible: Boolean(rect.width && rect.height) && !node.hidden && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0, attributes, native };
   }).catch(() => ({ removed: true })) : {};
-  const publicOverlay = ({ controlId, ...overlay }) => overlay;
-  const beforeOverlays = new Map((before.observableState.overlays || []).map((overlay) => [overlay.overlayKey, publicOverlay(overlay)]));
-  const overlays = (after.observableState.overlays || []).filter((overlay) => {
-    const previous = beforeOverlays.get(overlay.overlayKey);
-    return overlay.controlId === action.meta?.ariaControls || JSON.stringify(publicOverlay(overlay)) !== JSON.stringify(previous || {});
-  }).map((overlay) => ({
-    ...publicOverlay(overlay),
-    ...(overlay.controlId === action.meta?.ariaControls ? { binding: "controlled-by-acted-target" } : {}),
-  }));
+  const overlayState = ({ visible, attributes, native }) => ({ visible, attributes, native });
+  const beforeOverlays = new Map((before.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
+  const afterOverlays = new Map((after.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
+  const overlays = [...new Set([...beforeOverlays.keys(), ...afterOverlays.keys()])].map((key) => {
+    const previous = beforeOverlays.get(key);
+    const next = afterOverlays.get(key);
+    const controlled = previous?.controlId === action.meta?.ariaControls || next?.controlId === action.meta?.ariaControls;
+    const beforeState = previous ? overlayState(previous) : null;
+    const afterState = next ? overlayState(next) : null;
+    if (!controlled && JSON.stringify(beforeState) === JSON.stringify(afterState)) return null;
+    return {
+      ...(controlled ? { binding: "controlled-overlay" } : {}),
+      kind: next?.kind || previous?.kind || "",
+      before: beforeState,
+      after: afterState,
+      added: !previous,
+      removed: !next,
+    };
+  }).filter(Boolean);
   const observableState = normalizeObservableState({
     actedTarget: {
       actionKey: action.meta?.actionKey

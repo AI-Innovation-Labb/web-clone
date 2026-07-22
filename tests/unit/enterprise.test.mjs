@@ -252,6 +252,7 @@ test("reviewed rights require item-specific provenance and only builder-created 
 
   const syntheticRouteContent = buildContentInventory([{
     url: "https://x.test/policies/data",
+    h1: ["Privacy Policy"],
     legalText: "Privacy Policy",
     legalRights: reviewed,
     contentStatus: { copy: "not-applicable", media: "not-applicable" },
@@ -263,6 +264,8 @@ test("reviewed rights require item-specific provenance and only builder-created 
   for (const provenance of [
     "https://x.test:443/products/widget/?audit=1#copy",
     "/products/widget/?audit=1#copy",
+    "/products/%77idget",
+    "/products/%2577idget",
   ]) {
     const equivalentRoute = buildContentInventory([{
       ...base,
@@ -274,6 +277,22 @@ test("reviewed rights require item-specific provenance and only builder-created 
     }]);
     assert.equal(equivalentRoute.items[0].images[0].rights.status, "pending-review", provenance);
   }
+  const malformed = buildContentInventory([{
+    ...base,
+    sections: [{ body: "Copy", sourceEvidence: "capture:section-1", rights: reviewed }],
+    bodyCopy: [{ text: "Body", sourceEvidence: "capture:body-1", rights: reviewed }],
+    images: [{ src: "/widget.png", rights: { ...reviewed, provenance: "/products/%ZZwidget" } }],
+    media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
+    downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
+  }]);
+  assert.equal(malformed.items[0].images[0].rights.status, "pending-review");
+
+  const nonLegalText = buildContentInventory([{
+    url: "https://x.test/products/widget", pageType: "legal", legalText: "Privacy Policy", legalRights: reviewed,
+    contentStatus: { copy: "not-applicable", media: "not-applicable" },
+  }]);
+  assert.notEqual(nonLegalText.status, "complete");
+  assert.equal(nonLegalText.items[0].routeContentItems.length, 0);
 });
 
 test("legal priority recognizes compound policies before company pages without broad title matching", () => {
@@ -291,6 +310,12 @@ test("legal priority recognizes compound policies before company pages without b
   }
   assert.equal(isLegalPage({ pathname: "/en/company/privacy-policy", title: "Privacy Policy" }), true);
   assert.equal(isLegalPage({ pathname: "/privacy-policy", title: "Privacy Policy" }), true);
+  for (const pathname of ["/资源/隐私政策", "/产品/隐私政策", "/博客/隐私政策"]) {
+    assert.equal(isLegalPage({ pathname, title: "Privacy Policy", h1: ["Privacy Policy"] }), false, pathname);
+  }
+  assert.equal(isLegalPage({ pathname: "/隐私政策" }), true);
+  assert.equal(isLegalPage({ pathname: "/zh-cn/隐私政策" }), true);
+  assert.equal(isLegalPage({ pathname: "/公司/隐私政策" }), true);
 });
 
 test("a pending per-item rights record prevents a reviewed aggregate", () => {

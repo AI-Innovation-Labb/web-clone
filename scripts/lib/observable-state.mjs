@@ -10,13 +10,13 @@ function normalizedEntries(entries = []) {
   return entries.map((entry) => stableValue(entry)).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
 }
 
-export function normalizeObservableState({ actedTarget = {}, overlays = [], interactiveStates = [] } = {}) {
+export function normalizeObservableState({ actedTarget = {}, overlays = [] } = {}) {
   return stableValue({
     actedTarget: {
       actionKey: actedTarget.actionKey || "",
       state: stableValue(actedTarget.state || {}),
     },
-    overlays: normalizedEntries(overlays.map(({ controlId, ...overlay }) => overlay)),
+    overlays: normalizedEntries(overlays),
   });
 }
 
