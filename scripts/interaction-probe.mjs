@@ -105,20 +105,34 @@ async function snapshot(page) {
 }
 
 async function hashSnapshot(page, state) {
-  const htmlHash = await page.evaluate(() => {
+  const hashes = await page.evaluate(() => {
+    const hash = (value) => {
+      let result = 0;
+      for (let index = 0; index < value.length; index += 1) result = ((result << 5) - result + value.charCodeAt(index)) | 0;
+      return String(result);
+    };
     const root = document.documentElement.cloneNode(true);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
     const comments = [];
     while (walker.nextNode()) comments.push(walker.currentNode);
     for (const comment of comments) comment.remove();
     const html = root.outerHTML;
-    let hash = 0;
-    for (let i = 0; i < html.length; i += 1) {
-      hash = ((hash << 5) - hash + html.charCodeAt(i)) | 0;
-    }
-    return String(hash);
+    const semanticAttributes = ["open", "hidden", "aria-hidden", "aria-expanded", "aria-selected", "aria-checked", "aria-pressed", "aria-modal", "popover", "selected", "checked", "disabled"];
+    const semantic = Array.from(document.querySelectorAll("body *")).map((node) => {
+      const style = getComputedStyle(node);
+      const attributes = Object.fromEntries(semanticAttributes
+        .filter((name) => node.hasAttribute(name))
+        .map((name) => [name, node.getAttribute(name) || true]));
+      return {
+        tag: node.tagName.toLowerCase(),
+        role: node.getAttribute("role") || "",
+        visible: style.display !== "none" && style.visibility !== "hidden",
+        attributes,
+      };
+    });
+    return { htmlHash: hash(html), semanticHash: hash(JSON.stringify(semantic)) };
   });
-  return { ...state, htmlHash };
+  return { ...state, ...hashes };
 }
 
 async function candidates(page) {
@@ -241,6 +255,7 @@ async function captureAction(page, outDir, index, action, before) {
     activeElement: after.activeElement || "",
     scrollDelta: Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null,
     resultingHash: after.htmlHash || "",
+    semanticHash: after.semanticHash || "",
     countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
       key,
       Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),

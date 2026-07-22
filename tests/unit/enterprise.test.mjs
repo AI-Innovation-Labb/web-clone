@@ -175,6 +175,43 @@ test("legal-page predicate recognizes a privacy document without a legal URL tok
   }), true);
 });
 
+test("rights follow approved enums and keep not-applicable items non-blocking", () => {
+  const ownerships = ["owned", "licensed", "open-license", "third-party-restricted", "unknown", "generated-for-destination"];
+  for (const ownership of ownerships) {
+    const inventory = buildContentInventory([{
+      url: "https://x.test/products/widget", sections: [{ body: "Copy" }], bodyCopy: ["Copy"], images: [{ src: "/widget.png" }],
+      contentStatus: { copy: "observed", media: "observed" }, ownership, reuseDecision: "rewrite",
+    }]);
+    assert.equal(inventory.items[0].images[0].rights.status, ownership === "unknown" ? "pending-review" : "reviewed", ownership);
+  }
+  for (const reuseDecision of ["reuse", "rewrite", "replace", "omit", "pending-user-input"]) {
+    const inventory = buildContentInventory([{
+      url: "https://x.test/products/widget", sections: [{ body: "Copy" }], bodyCopy: ["Copy"], images: [{ src: "/widget.png" }],
+      contentStatus: { copy: "observed", media: "observed" }, ownership: "owned", reuseDecision,
+    }]);
+    assert.equal(inventory.items[0].images[0].rights.status, reuseDecision === "pending-user-input" ? "pending-review" : "reviewed", reuseDecision);
+  }
+  const notApplicable = buildContentInventory([{
+    url: "https://x.test/products/widget", sections: [{ body: "Copy" }], bodyCopy: ["Copy"],
+    images: [{ src: "/external.png", rights: { status: "not-applicable", applicability: "not-applicable", provenance: "/external.png" } }],
+    contentStatus: { copy: "observed", media: "observed" }, ownership: "owned", reuseDecision: "rewrite",
+  }]);
+  assert.equal(notApplicable.items[0].images[0].rights.status, "not-applicable");
+  assert.equal(notApplicable.status, "complete");
+  for (const legacy of [["third-party", "rewrite"], ["owned", "remove"]]) {
+    const inventory = buildContentInventory([{
+      url: "https://x.test/products/widget", sections: [{ body: "Copy" }], bodyCopy: ["Copy"], images: [{ src: "/widget.png" }],
+      contentStatus: { copy: "observed", media: "observed" }, ownership: legacy[0], reuseDecision: legacy[1],
+    }]);
+    assert.notEqual(inventory.status, "complete");
+  }
+});
+
+test("legal priority recognizes compound policies before company pages without broad title matching", () => {
+  assert.equal(classifyPageType({ pathname: "/company/privacy-policy", title: "Privacy Policy", h1: ["Privacy Policy"] }), "legal");
+  assert.equal(classifyPageType({ pathname: "/company", title: "Privacy controls for products", h1: ["Product controls"] }), "about");
+});
+
 test("a pending per-item rights record prevents a reviewed aggregate", () => {
   const inventory = buildContentInventory([{
     url: "https://x.test/products/widget",

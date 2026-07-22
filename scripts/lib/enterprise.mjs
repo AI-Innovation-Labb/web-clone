@@ -105,9 +105,11 @@ const FAMILY_BY_PAGE_TYPE = {
   unknown: "unknown",
 };
 
-const REVIEWED_OWNERSHIP = new Set(["owned", "licensed", "third-party"]);
-const REVIEWED_REUSE = new Set(["reuse", "replace", "remove"]);
+const REVIEWED_OWNERSHIP = new Set(["owned", "licensed", "open-license", "third-party-restricted", "generated-for-destination"]);
+const REVIEWED_REUSE = new Set(["reuse", "rewrite", "replace", "omit"]);
 const RIGHTS_STATUS = new Set(["reviewed", "pending-review", "not-applicable"]);
+const LEGAL_PATH_SEGMENTS = new Set(["privacy", "privacy-policy", "terms", "terms-of-service", "terms-and-conditions", "legal", "cookie-policy", "cookies", "隐私", "隐私政策", "服务条款", "使用条款", "法律声明"]);
+const LEGAL_DOCUMENT_TEXT = /\b(?:privacy\s+policy|terms\s+of\s+service|terms\s+and\s+conditions|cookie\s+policy|legal\s+notice)\b|隐私政策|服务条款|使用条款|法律声明/i;
 
 function routePathname(route) {
   if (route?.pathname) return String(route.pathname);
@@ -156,6 +158,7 @@ export function classifyPageType(route = {}) {
   const pathname = routePathname(route);
   const segments = normalizedSegments(pathname);
   if (segments.length === 0) return "home";
+  if (isLegalPage(route)) return "legal";
 
   for (const matcher of Object.values(PAGE_TYPE_MATCHERS)) {
     const pageType = classifyMatcher(matcher, segments, "", true);
@@ -173,7 +176,10 @@ export function classifyPageType(route = {}) {
 }
 
 export function isLegalPage(route = {}) {
-  return classifyPageType(route) === "legal";
+  const segments = normalizedSegments(routePathname(route));
+  if (segments.some((segment) => LEGAL_PATH_SEGMENTS.has(segment))) return true;
+  const headings = Array.isArray(route?.h1) ? route.h1 : [route?.h1];
+  return LEGAL_DOCUMENT_TEXT.test([route?.title, ...headings].filter(Boolean).join(" "));
 }
 
 export function templateFamily(pageType) {
@@ -204,14 +210,24 @@ export function buildContentInventory(routes = []) {
   if (!routes.length) missing.add("routes");
   const rightsFor = (route, item = {}) => {
     const supplied = item?.rights || {};
-    const ownership = supplied.ownership || route.ownership || "unclassified";
-    const reuseDecision = supplied.reuseDecision || route.reuseDecision || "unclassified";
+    const ownership = supplied.ownership || route.ownership || "unknown";
+    const reuseDecision = supplied.reuseDecision || route.reuseDecision || "pending-user-input";
     const provenance = supplied.provenance || item.src || item.href || item.url || route.url || "";
     const applicability = supplied.applicability || "applicable";
+    if (supplied.status === "not-applicable" && applicability === "not-applicable") {
+      return {
+        status: "not-applicable",
+        ownership: ownership || "unknown",
+        reuseDecision: reuseDecision || "pending-user-input",
+        provenance,
+        applicability,
+      };
+    }
     const reviewed = supplied.status === "reviewed" || (!supplied.status
       && REVIEWED_OWNERSHIP.has(ownership) && REVIEWED_REUSE.has(reuseDecision));
     if (reviewed && RIGHTS_STATUS.has("reviewed") && REVIEWED_OWNERSHIP.has(ownership)
-        && REVIEWED_REUSE.has(reuseDecision) && provenance && applicability === "applicable") {
+        && REVIEWED_REUSE.has(reuseDecision) && provenance && applicability === "applicable"
+        && !(ownership === "third-party-restricted" && reuseDecision === "reuse")) {
       return {
         status: "reviewed",
         ownership,
@@ -222,8 +238,8 @@ export function buildContentInventory(routes = []) {
     }
     return {
       status: "pending-review",
-      ownership: "unclassified",
-      reuseDecision: "unclassified",
+      ownership: "unknown",
+      reuseDecision: "pending-user-input",
       provenance,
       applicability,
     };
@@ -246,8 +262,9 @@ export function buildContentInventory(routes = []) {
     if (!copyApplicable && !sections.some((item) => item?.body) && !bodyCopy.some(Boolean)) missing.add("copy");
     if (!mediaApplicable && mediaItems.length === 0) missing.add("media");
     if (pageType === "legal" && !String(route.legalText || "").trim()) missing.add("legal");
-    if (!REVIEWED_OWNERSHIP.has(route.ownership) || !REVIEWED_REUSE.has(route.reuseDecision)) missing.add("ownership-reuse");
-    if (rightsItems.some((item) => rightsFor(route, item).status !== "reviewed")) missing.add("ownership-reuse");
+    if (!REVIEWED_OWNERSHIP.has(route.ownership) || !REVIEWED_REUSE.has(route.reuseDecision)
+        || (route.ownership === "third-party-restricted" && route.reuseDecision === "reuse")) missing.add("ownership-reuse");
+    if (rightsItems.some((item) => rightsFor(route, item).status === "pending-review")) missing.add("ownership-reuse");
     if (route.inScope !== false && route.required !== false && route.captureStatus === "failed") missing.add("required-captures");
   }
   return {

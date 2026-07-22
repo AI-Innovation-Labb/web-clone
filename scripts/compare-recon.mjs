@@ -307,7 +307,7 @@ function normalizedOutcome(candidate, action) {
     activeElement: outcome.activeElement ?? after.activeElement ?? "",
     scrollDelta: Number.isFinite(outcome.scrollDelta) ? outcome.scrollDelta
       : (Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null),
-    resultingHash: String(outcome.resultingHash ?? outcome.htmlHash ?? outcome.domHash ?? after.htmlHash ?? ""),
+    resultingHash: String(outcome.semanticHash ?? outcome.resultingHash ?? outcome.htmlHash ?? outcome.domHash ?? after.htmlHash ?? ""),
     countDelta: suppliedDelta ? stableValue(suppliedDelta) : countDelta(before, after),
   };
 }
@@ -322,6 +322,9 @@ function indexedActions(evidence) {
   const errors = [];
   for (const action of evidence?.actions || []) {
     if (action.required !== false && action.error) errors.push(action);
+    if (action.required !== false && action.observable && !String(action.observable.semanticHash || "").trim()) {
+      errors.push({ ...action, error: "Probe observable evidence lacks a semantic hash." });
+    }
     const identity = actionIdentity(action, evidence);
     if (actions.has(identity)) duplicates.push(identity);
     else actions.set(identity, JSON.stringify(stableValue(observableOutcome(action))));

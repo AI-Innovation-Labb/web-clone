@@ -10,8 +10,8 @@ const REDACTED = "[REDACTED]";
 const SENSITIVE_HEADER = /(^|[-_])(authorization|proxy-authorization|cookie|set-cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session)([-_]|$)/i;
 const SENSITIVE_FIELD = /(^|[-_])(authorization|cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session|password|passwd|passcode|email|e[-_]?mail|phone|mobile|private|name|first[-_]?name|last[-_]?name|full[-_]?name|address|street|city|postal|zip|latitude|longitude)([-_]|$)/i;
 const SAFE_CONTENT_TYPE = /^(application\/json|[^;]+\+json|application\/x-www-form-urlencoded)(?:;|$)/i;
-const SAFE_STRUCTURED_FIELD = /^(id|slug|type|status|title|description|summary|content|body|url|href|src|alt|label|category|categories|tag|tags|items|data|results|count|total|page|pages|next|previous|locale|language|published|updated|created)$/i;
-const URL_HEADER = /^(referer|referrer|location|content-location|link|refresh)$/i;
+const SAFE_STRUCTURED_FIELD = /^(id|slug|type|status|category|categories|tag|tags|count|total|page|pages|next|previous|locale|language|published|updated|created|date)$/i;
+const URL_HEADER = /(?:^|[-_])(url|uri|location|link|referer|referrer|redirect|rewrite|forwarded)(?:$|[-_])/i;
 const URL_FIELD = /^(url|uri|href|src|link|redirect(?:-?url)?|callback(?:-?url)?)$/i;
 
 function normalizedSensitiveName(name) {
@@ -64,8 +64,13 @@ export function parseArgs(argv) {
 export function redactHeaders(headers = {}) {
   return Object.fromEntries(Object.entries(headers).map(([name, value]) => [
     name,
-    isSensitiveHeader(name) ? REDACTED : (URL_HEADER.test(name) ? sanitizeUrlBearingHeader(value) : value),
+    isSensitiveHeader(name) ? REDACTED : (URL_HEADER.test(name) || looksLikeUrlBearingValue(value) ? sanitizeUrlBearingHeader(value) : value),
   ]));
+}
+
+function looksLikeUrlBearingValue(value) {
+  const text = String(value || "").trim();
+  return /(?:https?:\/\/|<[^>]+>|\burl\s*=|^\/[^\s]*)/i.test(text);
 }
 
 export function sanitizeUrl(value) {
@@ -88,7 +93,19 @@ function sanitizeUrlBearingHeader(value) {
   return input
     .replace(/<([^>]+)>/g, (_, url) => `<${sanitizeUrl(url)}>`)
     .replace(/(\burl\s*=\s*)(["']?)([^;\s,"']+)\2/gi, (_, prefix, quote, url) => `${prefix}${quote}${sanitizeUrl(url)}${quote}`)
-    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url));
+    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url))
+    .replace(/^\/[^\s]*$/, (url) => sanitizeUrl(url));
+}
+
+export function credentialUrlPolicy(value) {
+  try {
+    const url = new URL(value);
+    return url.username || url.password
+      ? { allowed: false, reason: "Credential-bearing resource URL is blocked." }
+      : { allowed: true, reason: "Resource URL has no embedded credentials." };
+  } catch {
+    return { allowed: false, reason: "Resource URL is invalid and blocked." };
+  }
 }
 
 function hasSessionHeaders(headers = {}) {
@@ -143,10 +160,7 @@ export function bodyCapturePolicy({
 }
 
 function redactScalar(value) {
-  const text = String(value);
-  if (/\b\d{1,6}\s+[^,\n]{1,80}\b(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|suite|floor|apartment|apt\.?|building)\b/i.test(text)
-      || /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/.test(text)) return REDACTED;
-  return text
+  return String(value)
     .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url))
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
     .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, "[REDACTED_PHONE]")
@@ -160,8 +174,8 @@ function redactStructured(value, key = "") {
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactStructured(item, name)]));
   }
-  if (key && !SAFE_STRUCTURED_FIELD.test(key)) return REDACTED;
   if (URL_FIELD.test(key)) return sanitizeUrl(value);
+  if (key && !SAFE_STRUCTURED_FIELD.test(key)) return REDACTED;
   return typeof value === "string" ? redactScalar(value) : value;
 }
 
@@ -187,6 +201,10 @@ export function sanitizeFixtureBody(body, contentType = "") {
 }
 
 export function safeRequestEvidence(request) {
+  const credential = credentialUrlPolicy(request.url());
+  if (!credential.allowed) {
+    return { blocked: true, reason: credential.reason, url: sanitizeUrl(request.url()) };
+  }
   return {
     url: sanitizeUrl(request.url()),
     method: request.method(),
@@ -220,6 +238,12 @@ export async function runNetworkCapture(args) {
   const blockedByPolicy = [];
   await page.route("**/*", async (route) => {
     const requestUrl = route.request().url();
+    const credential = credentialUrlPolicy(requestUrl);
+    if (!credential.allowed) {
+      blockedByPolicy.push({ url: sanitizeUrl(requestUrl), reason: credential.reason });
+      await route.abort("blockedbyclient");
+      return;
+    }
     try {
       const parsed = new URL(requestUrl);
       if (parsed.origin === target.origin) {
@@ -238,6 +262,7 @@ export async function runNetworkCapture(args) {
 
   page.on("request", (request) => {
     const entry = safeRequestEvidence(request);
+    if (entry.blocked) return;
     const body = request.postData();
     const contentType = request.headers()["content-type"] || "";
     if (body) {

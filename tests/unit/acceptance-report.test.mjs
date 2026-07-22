@@ -602,3 +602,23 @@ test("normalizes explicit and captured interaction outcomes without losing DOM r
   assert.match(sameResult, /Interaction evidence \| pass/);
   assert.match(differentDom, /Interaction evidence \| fail/);
 });
+
+test("probe-shaped interaction evidence compares semantic state instead of raw page hashes", () => {
+  const base = {
+    route: "/", type: "click", selector: "#menu", changed: true,
+    observable: { url: "/", state: "open", activeElement: "button", scrollDelta: 0, countDelta: { dialogs: 1 } },
+  };
+  const sameSemantic = buildAcceptanceReport({
+    mode: "branded-recreation",
+    originalInteractions: { actions: [{ ...base, observable: { ...base.observable, semanticHash: "menu-open", resultingHash: "source-raw" } }] },
+    cloneInteractions: { actions: [{ ...base, observable: { ...base.observable, semanticHash: "menu-open", resultingHash: "clone-raw" } }] },
+  });
+  const differentSemantic = buildAcceptanceReport({
+    mode: "branded-recreation",
+    originalInteractions: { actions: [{ ...base, observable: { ...base.observable, semanticHash: "menu-open", resultingHash: "same-raw" } }] },
+    cloneInteractions: { actions: [{ ...base, observable: { ...base.observable, semanticHash: "menu-closed", resultingHash: "same-raw" } }] },
+  });
+
+  assert.match(sameSemantic, /Interaction evidence \| pass/);
+  assert.match(differentSemantic, /Interaction evidence \| fail/);
+});

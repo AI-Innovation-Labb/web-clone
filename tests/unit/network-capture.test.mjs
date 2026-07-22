@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   bodyCapturePolicy,
+  credentialUrlPolicy,
   redactHeaders,
   sanitizeFixtureBody,
   safeRequestEvidence,
@@ -89,8 +90,8 @@ test("sanitizes JSON, form, email, phone, password, token, and private API respo
   );
 
   assert.equal(json.safe, true);
-  assert.equal(JSON.parse(json.text).title, "Catalog");
-  assert.doesNotMatch(json.text, /Alice Example|Private Street|person@example\.com|138 0013 8000|hunter2|bearer-private|api-private/);
+  assert.equal(JSON.parse(json.text).title, "[REDACTED]");
+  assert.doesNotMatch(json.text, /Catalog|Alice Example|Private Street|person@example\.com|138 0013 8000|hunter2|bearer-private|api-private/);
   assert.equal(form.safe, true);
   assert.doesNotMatch(form.text, /person%40example\.com|13800138000|hunter2|private/);
   assert.equal(sanitizeFixtureBody("query { customer { email } }", "application/graphql").safe, false);
@@ -101,14 +102,32 @@ test("redacts URL-bearing headers and nested URL or free-text PII fields", () =>
   const headers = redactHeaders({
     link: '<https://example.test/api?signature=signed-secret>; rel="next", </api?token=relative-secret>; rel="alternate"',
     refresh: "0; url=/next?token=relative-token",
+    "x-original-url": "/internal?token=original-secret&email=person@example.com",
+    "x-rewrite-url": "https://example.test/rewrite?signature=rewrite-secret",
+    "x-forwarded-target": "https://example.test/forward?token=forward-secret",
   });
   const json = sanitizeFixtureBody(JSON.stringify({
     url: "https://example.test/public?token=private-token&email=person@example.com",
     nested: { href: "https://example.test/next?signature=signed-secret" },
     description: "Ada Lovelace lives at 123 Private Street",
+    summary: "zhangwei lives at a lower case address",
+    content: "张伟住在北京市海淀区",
   }), "application/json");
 
-  assert.doesNotMatch(JSON.stringify(headers), /signed-secret|relative-secret|relative-token/);
+  assert.doesNotMatch(JSON.stringify(headers), /signed-secret|relative-secret|relative-token|original-secret|rewrite-secret|forward-secret|person@example\.com/);
   assert.equal(json.safe, true);
-  assert.doesNotMatch(json.text, /private-token|person@example\.com|signed-secret|Ada Lovelace|Private Street/);
+  assert.doesNotMatch(json.text, /private-token|person@example\.com|signed-secret|Ada Lovelace|Private Street|zhangwei|张伟|北京市/);
+});
+
+test("rejects credential-bearing URLs from normal request evidence", () => {
+  assert.equal(credentialUrlPolicy("http://user:pass@example.test/private").allowed, false);
+  const evidence = safeRequestEvidence({
+    url: () => "http://user:pass@example.test/private?token=secret",
+    method: () => "GET",
+    resourceType: () => "image",
+    headers: () => ({}),
+  });
+
+  assert.equal(evidence.blocked, true);
+  assert.doesNotMatch(JSON.stringify(evidence), /user|pass|secret/);
 });
