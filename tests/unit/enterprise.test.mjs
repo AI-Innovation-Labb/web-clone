@@ -207,9 +207,25 @@ test("rights follow approved enums and keep not-applicable items non-blocking", 
   }
 });
 
+test("explicit reviewed items can complete without route defaults", () => {
+  const rights = { status: "reviewed", ownership: "licensed", reuseDecision: "rewrite", provenance: "license-register-3", applicability: "applicable" };
+  const inventory = buildContentInventory([{
+    url: "https://x.test/products/widget",
+    sections: [{ body: "Copy", rights }], bodyCopy: [{ text: "Copy", rights }],
+    images: [{ src: "/widget.png", rights }], media: [{ src: "/demo.mp4", rights }],
+    downloads: [{ url: "/guide.pdf", rights }], legalLinks: [{ href: "/terms", rights }],
+    contentStatus: { copy: "observed", media: "observed" },
+  }]);
+
+  assert.equal(inventory.status, "complete");
+});
+
 test("legal priority recognizes compound policies before company pages without broad title matching", () => {
   assert.equal(classifyPageType({ pathname: "/company/privacy-policy", title: "Privacy Policy", h1: ["Privacy Policy"] }), "legal");
   assert.equal(classifyPageType({ pathname: "/company", title: "Privacy controls for products", h1: ["Product controls"] }), "about");
+  for (const pathname of ["/blog/privacy-policy-guide", "/products/cookie-policy", "/products/terms"]) {
+    assert.notEqual(classifyPageType({ pathname, title: "Product guide", h1: ["Product guide"] }), "legal", pathname);
+  }
 });
 
 test("a pending per-item rights record prevents a reviewed aggregate", () => {

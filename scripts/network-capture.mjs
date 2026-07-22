@@ -11,6 +11,9 @@ const SENSITIVE_HEADER = /(^|[-_])(authorization|proxy-authorization|cookie|set-
 const SENSITIVE_FIELD = /(^|[-_])(authorization|cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session|password|passwd|passcode|email|e[-_]?mail|phone|mobile|private|name|first[-_]?name|last[-_]?name|full[-_]?name|address|street|city|postal|zip|latitude|longitude)([-_]|$)/i;
 const SAFE_CONTENT_TYPE = /^(application\/json|[^;]+\+json|application\/x-www-form-urlencoded)(?:;|$)/i;
 const SAFE_STRUCTURED_FIELD = /^(id|slug|type|status|category|categories|tag|tags|count|total|page|pages|next|previous|locale|language|published|updated|created|date)$/i;
+const IDENTIFIER_FIELD = /^(id|slug|type|status|category|categories|tag|tags|locale|language|next|previous)$/i;
+const NUMERIC_FIELD = /^(count|total|page|pages)$/i;
+const DATE_FIELD = /^(published|updated|created|date)$/i;
 const URL_HEADER = /(?:^|[-_])(url|uri|location|link|referer|referrer|redirect|rewrite|forwarded)(?:$|[-_])/i;
 const URL_FIELD = /^(url|uri|href|src|link|redirect(?:-?url)?|callback(?:-?url)?)$/i;
 
@@ -70,7 +73,7 @@ export function redactHeaders(headers = {}) {
 
 function looksLikeUrlBearingValue(value) {
   const text = String(value || "").trim();
-  return /(?:https?:\/\/|<[^>]+>|\burl\s*=|^\/[^\s]*)/i.test(text);
+  return /(?:https?:\/\/|<\/?[^>]+>|\burl\s*=|(?:^|[\s=,;"'])\/[^\s,;"']*)/i.test(text);
 }
 
 export function sanitizeUrl(value) {
@@ -91,10 +94,14 @@ export function sanitizeUrl(value) {
 function sanitizeUrlBearingHeader(value) {
   const input = String(value || "");
   return input
-    .replace(/<([^>]+)>/g, (_, url) => `<${sanitizeUrl(url)}>`)
-    .replace(/(\burl\s*=\s*)(["']?)([^;\s,"']+)\2/gi, (_, prefix, quote, url) => `${prefix}${quote}${sanitizeUrl(url)}${quote}`)
-    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url))
-    .replace(/^\/[^\s]*$/, (url) => sanitizeUrl(url));
+    .replace(/<([^>]+)>/g, (_, token) => `<${sanitizeUrlToken(token)}>`)
+    .replace(/(\burl\s*=\s*)(["']?)([^;\s,"']+)\2/gi, (_, prefix, quote, token) => `${prefix}${quote}${sanitizeUrlToken(token)}${quote}`)
+    .replace(/https?:\/\/[^\s<>"']+/gi, (token) => sanitizeUrlToken(token))
+    .replace(/(^|[\s=,;"'])(\/[^\s,;"']+)/g, (_, prefix, token) => `${prefix}${sanitizeUrlToken(token)}`);
+}
+
+function sanitizeUrlToken(token) {
+  return /^https?:\/\//i.test(token) || token.startsWith("/") ? sanitizeUrl(token) : token;
 }
 
 export function credentialUrlPolicy(value) {
@@ -176,7 +183,12 @@ function redactStructured(value, key = "") {
   }
   if (URL_FIELD.test(key)) return sanitizeUrl(value);
   if (key && !SAFE_STRUCTURED_FIELD.test(key)) return REDACTED;
-  return typeof value === "string" ? redactScalar(value) : value;
+  if (IDENTIFIER_FIELD.test(key)) {
+    return typeof value === "string" && /^[a-z0-9._:-]{1,128}$/.test(value) ? value : REDACTED;
+  }
+  if (NUMERIC_FIELD.test(key)) return typeof value === "number" && Number.isFinite(value) ? value : REDACTED;
+  if (DATE_FIELD.test(key)) return typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-][0-2]\d:[0-5]\d)?)?$/.test(value) ? value : REDACTED;
+  return REDACTED;
 }
 
 export function sanitizeFixtureBody(body, contentType = "") {
@@ -189,8 +201,7 @@ export function sanitizeFixtureBody(body, contentType = "") {
       const input = new URLSearchParams(text);
       const output = new URLSearchParams();
       for (const [name, value] of input) {
-        const safe = !isSensitiveName(name) && SAFE_STRUCTURED_FIELD.test(name);
-        output.append(name, safe ? redactScalar(value) : REDACTED);
+        output.append(name, String(redactStructured(value, name)));
       }
       return { safe: true, text: output.toString() };
     }

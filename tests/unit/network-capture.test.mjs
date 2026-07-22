@@ -119,6 +119,34 @@ test("redacts URL-bearing headers and nested URL or free-text PII fields", () =>
   assert.doesNotMatch(json.text, /private-token|person@example\.com|signed-secret|Ada Lovelace|Private Street|zhangwei|张伟|北京市/);
 });
 
+test("scans compound header values for URL tokens while preserving opaque metadata", () => {
+  const headers = redactHeaders({
+    "content-security-policy": "default-src 'self'; report-uri /csp/report?token=csp-secret; report-to https://example.test/report?email=person@example.com",
+    "content-security-policy-report-only": "report-uri=https://example.test/csp?signature=report-secret; note=<build-123>",
+    "x-mixed": "audit /relative?token=relative-secret then <build-123>",
+  });
+
+  assert.doesNotMatch(JSON.stringify(headers), /csp-secret|report-secret|relative-secret|person@example\.com/);
+  assert.match(headers["content-security-policy-report-only"], /<build-123>/);
+  assert.match(headers["x-mixed"], /<build-123>/);
+});
+
+test("only permits schema-valid machine scalar fixture values", () => {
+  const json = sanitizeFixtureBody(JSON.stringify({
+    id: "item-42", category: "enterprise", tags: ["b2b", "ops:core"], count: 2, published: "2026-07-22T10:30:00Z",
+    categoryLeak: "not a schema field", category: "张伟", tags: ["valid", "销售团队"], locale: "zh cn", status: "approved by Alice", countText: "2", page: "three", published: "today",
+  }), "application/json");
+  const form = sanitizeFixtureBody("category=sales%20team&tag=%E9%94%80%E5%94%AE%E5%9B%A2%E9%98%9F&count=2&page=three", "application/x-www-form-urlencoded");
+  const value = JSON.parse(json.text);
+
+  assert.equal(value.id, "item-42");
+  assert.equal(value.category, "[REDACTED]");
+  assert.deepEqual(value.tags, ["valid", "[REDACTED]"]);
+  assert.equal(value.count, 2);
+  assert.equal(value.published, "[REDACTED]");
+  assert.doesNotMatch(form.text, /sales|销售|three/);
+});
+
 test("rejects credential-bearing URLs from normal request evidence", () => {
   assert.equal(credentialUrlPolicy("http://user:pass@example.test/private").allowed, false);
   const evidence = safeRequestEvidence({

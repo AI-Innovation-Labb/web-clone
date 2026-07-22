@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
+import { normalizeObservableState, semanticObservableHash } from "./lib/observable-state.mjs";
 
 function usage() {
   console.log(`Usage:
@@ -118,21 +119,34 @@ async function hashSnapshot(page, state) {
     for (const comment of comments) comment.remove();
     const html = root.outerHTML;
     const semanticAttributes = ["open", "hidden", "aria-hidden", "aria-expanded", "aria-selected", "aria-checked", "aria-pressed", "aria-modal", "popover", "selected", "checked", "disabled"];
-    const semantic = Array.from(document.querySelectorAll("body *")).map((node) => {
+    const visible = (node) => {
       const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) return false;
+      if (node.hidden || node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0 || style.pointerEvents === "none") return false;
+      const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
+      const y = Math.min(Math.max(rect.top + rect.height / 2, 0), innerHeight - 1);
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit && (hit === node || node.contains(hit) || hit.contains(node)));
+    };
+    const describe = (node) => {
       const attributes = Object.fromEntries(semanticAttributes
         .filter((name) => node.hasAttribute(name))
         .map((name) => [name, node.getAttribute(name) || true]));
       return {
         tag: node.tagName.toLowerCase(),
         role: node.getAttribute("role") || "",
-        visible: style.display !== "none" && style.visibility !== "hidden",
+        inputType: node.getAttribute("type") || "",
+        visible: visible(node),
         attributes,
       };
-    });
-    return { htmlHash: hash(html), semanticHash: hash(JSON.stringify(semantic)) };
+    };
+    const overlays = Array.from(document.querySelectorAll("dialog,[role='dialog'],[aria-modal='true'],[popover],.popover,.modal,.drawer,.menu,[role='menu']")).map(describe);
+    const interactiveStates = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]")).map(describe);
+    return { htmlHash: hash(html), observableState: { overlays, interactiveStates } };
   });
-  return { ...state, ...hashes };
+  const observableState = normalizeObservableState(hashes.observableState);
+  return { ...state, htmlHash: hashes.htmlHash, observableState, semanticHash: semanticObservableHash(observableState) };
 }
 
 async function candidates(page) {
@@ -248,6 +262,10 @@ async function captureAction(page, outDir, index, action, before) {
   const screenshotPath = path.join(outDir, "screenshots", screenshotName);
   await page.screenshot({ path: screenshotPath, fullPage: true });
   const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
+  const observableState = normalizeObservableState({
+    ...after.observableState,
+    actedTarget: { type: action.type, tag: action.meta?.tag || "", role: action.meta?.role || "", inputType: action.meta?.type || "" },
+  });
   const observable = {
     changed: hasChanged(before, after),
     url: after.url,
@@ -255,7 +273,8 @@ async function captureAction(page, outDir, index, action, before) {
     activeElement: after.activeElement || "",
     scrollDelta: Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null,
     resultingHash: after.htmlHash || "",
-    semanticHash: after.semanticHash || "",
+    semanticState: observableState,
+    semanticHash: semanticObservableHash(observableState),
     countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
       key,
       Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),

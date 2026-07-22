@@ -109,7 +109,8 @@ const REVIEWED_OWNERSHIP = new Set(["owned", "licensed", "open-license", "third-
 const REVIEWED_REUSE = new Set(["reuse", "rewrite", "replace", "omit"]);
 const RIGHTS_STATUS = new Set(["reviewed", "pending-review", "not-applicable"]);
 const LEGAL_PATH_SEGMENTS = new Set(["privacy", "privacy-policy", "terms", "terms-of-service", "terms-and-conditions", "legal", "cookie-policy", "cookies", "隐私", "隐私政策", "服务条款", "使用条款", "法律声明"]);
-const LEGAL_DOCUMENT_TEXT = /\b(?:privacy\s+policy|terms\s+of\s+service|terms\s+and\s+conditions|cookie\s+policy|legal\s+notice)\b|隐私政策|服务条款|使用条款|法律声明/i;
+const LEGAL_DOCUMENT_TEXT = new Set(["privacy policy", "terms of service", "terms and conditions", "cookie policy", "legal notice", "隐私政策", "服务条款", "使用条款", "法律声明"]);
+const NON_DOCUMENT_CONTEXT = new Set(["blog", "guide", "guides", "best-practices", "product", "products", "services", "news"]);
 
 function routePathname(route) {
   if (route?.pathname) return String(route.pathname);
@@ -177,9 +178,10 @@ export function classifyPageType(route = {}) {
 
 export function isLegalPage(route = {}) {
   const segments = normalizedSegments(routePathname(route));
-  if (segments.some((segment) => LEGAL_PATH_SEGMENTS.has(segment))) return true;
+  const basename = segments.at(-1) || "";
+  if (LEGAL_PATH_SEGMENTS.has(basename) && !segments.slice(0, -1).some((segment) => NON_DOCUMENT_CONTEXT.has(segment))) return true;
   const headings = Array.isArray(route?.h1) ? route.h1 : [route?.h1];
-  return LEGAL_DOCUMENT_TEXT.test([route?.title, ...headings].filter(Boolean).join(" "));
+  return [route?.title, ...headings].filter(Boolean).some((value) => LEGAL_DOCUMENT_TEXT.has(String(value).trim().toLowerCase()));
 }
 
 export function templateFamily(pageType) {
@@ -244,27 +246,35 @@ export function buildContentInventory(routes = []) {
       applicability,
     };
   };
+  const contentItemsFor = (route) => (Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []))
+    .map((item) => typeof item === "object" ? item : { text: item });
+  const downloadItemsFor = (route) => (Array.isArray(route.downloads) ? route.downloads : [])
+    .map((item) => typeof item === "object" ? item : { url: item });
+  const normalizedItemsFor = (route) => [
+    ...(Array.isArray(route.sections) ? route.sections : []),
+    ...contentItemsFor(route),
+    ...(Array.isArray(route.media) ? route.media : []),
+    ...(Array.isArray(route.videos) ? route.videos : []),
+    ...(Array.isArray(route.images) ? route.images : []),
+    ...downloadItemsFor(route),
+    ...(Array.isArray(route.legalLinks) ? route.legalLinks : []),
+    ...(route.legalText ? [{ text: route.legalText, rights: route.legalRights }] : []),
+  ];
   const withRights = (route, item) => ({ ...item, rights: rightsFor(route, item) });
   for (const route of routes) {
     const sections = Array.isArray(route.sections) ? route.sections : [];
-    const bodyCopy = Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []);
+    const bodyItems = contentItemsFor(route);
+    const bodyCopy = bodyItems.map((item) => item.text || "");
     const mediaItems = [...(route.media || []), ...(route.videos || []), ...(route.images || [])];
-    const rightsItems = [
-      ...sections,
-      ...bodyCopy.map((text) => ({ text })),
-      ...mediaItems,
-      ...(route.legalLinks || []),
-      ...(route.downloads || []).map((url) => ({ url })),
-    ];
+    const rightsItems = normalizedItemsFor(route);
     const copyApplicable = route.contentStatus?.copy === "not-applicable";
     const mediaApplicable = route.contentStatus?.media === "not-applicable";
     const pageType = route.pageType || classifyPageType(route);
     if (!copyApplicable && !sections.some((item) => item?.body) && !bodyCopy.some(Boolean)) missing.add("copy");
     if (!mediaApplicable && mediaItems.length === 0) missing.add("media");
     if (pageType === "legal" && !String(route.legalText || "").trim()) missing.add("legal");
-    if (!REVIEWED_OWNERSHIP.has(route.ownership) || !REVIEWED_REUSE.has(route.reuseDecision)
-        || (route.ownership === "third-party-restricted" && route.reuseDecision === "reuse")) missing.add("ownership-reuse");
     if (rightsItems.some((item) => rightsFor(route, item).status === "pending-review")) missing.add("ownership-reuse");
+    if (!rightsItems.length && (!copyApplicable || !mediaApplicable)) missing.add("ownership-reuse");
     if (route.inScope !== false && route.required !== false && route.captureStatus === "failed") missing.add("required-captures");
   }
   return {
@@ -283,12 +293,11 @@ export function buildContentInventory(routes = []) {
       structuredDataTypes: Array.isArray(route.structuredDataTypes) ? route.structuredDataTypes : [],
       forms: Array.isArray(route.forms) ? route.forms : [],
       images: (Array.isArray(route.images) ? route.images : []).map((item) => withRights(route, item)),
-      downloads: Array.isArray(route.downloads) ? route.downloads : [],
-      downloadItems: (Array.isArray(route.downloads) ? route.downloads : []).map((url) => withRights(route, { url })),
+      downloads: downloadItemsFor(route).map((item) => item.url || ""),
+      downloadItems: downloadItemsFor(route).map((item) => withRights(route, item)),
       sections: (Array.isArray(route.sections) ? route.sections : []).map((item) => withRights(route, item)),
-      bodyCopy: Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []),
-      contentItems: (Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []))
-        .map((text) => ({ text, rights: rightsFor(route) })),
+      bodyCopy: contentItemsFor(route).map((item) => item.text || ""),
+      contentItems: contentItemsFor(route).map((item) => withRights(route, item)),
       media: (Array.isArray(route.media) ? route.media : []).map((item) => withRights(route, item)),
       videos: (Array.isArray(route.videos) ? route.videos : []).map((item) => withRights(route, item)),
       legalText: route.legalText || "",
