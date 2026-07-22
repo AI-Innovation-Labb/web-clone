@@ -134,3 +134,14 @@ test("unbound same-kind overlay changes are ambiguous while a single overlay is 
   assert.equal(one.ambiguous, false);
   assert.equal(one.semanticState.overlays[0].binding, "single-unbound:dialog");
 });
+
+test("id-less overlays are not controlled by an empty aria-controls value", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-idless-overlay-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const multiple = await serve(t, "<!doctype html><body><button>Open</button><dialog>One</dialog><dialog>Two</dialog><script>document.querySelector('button').onclick=()=>document.querySelectorAll('dialog').forEach(dialog=>dialog.showModal())</script></body>");
+  const observable = await probe(multiple, path.join(workspace, "multiple"));
+
+  assert.equal(observable.ambiguous, true);
+  assert.match(observable.ambiguityReason, /Multiple unbound dialog/i);
+  assert.equal(observable.semanticState.overlays.some((overlay) => overlay.binding === "controlled-overlay"), false);
+});

@@ -296,14 +296,17 @@ async function captureAction(page, outDir, index, action, before) {
   const overlayState = ({ visible, attributes, native }) => ({ visible, attributes, native });
   const beforeOverlays = new Map((before.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
   const afterOverlays = new Map((after.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
-  const overlayKinds = [...beforeOverlays.values(), ...afterOverlays.values()].reduce((counts, overlay) => {
+  // Count each overlay identity once across the transition, not once per snapshot.
+  const overlaysByKey = new Map([...beforeOverlays, ...afterOverlays]);
+  const overlayKinds = [...overlaysByKey.values()].reduce((counts, overlay) => {
     counts.set(overlay.kind, (counts.get(overlay.kind) || 0) + 1);
     return counts;
   }, new Map());
   const overlays = [...new Set([...beforeOverlays.keys(), ...afterOverlays.keys()])].map((key) => {
     const previous = beforeOverlays.get(key);
     const next = afterOverlays.get(key);
-    const controlled = previous?.controlId === action.meta?.ariaControls || next?.controlId === action.meta?.ariaControls;
+    const controlsId = action.meta?.ariaControls || "";
+    const controlled = Boolean(controlsId) && (previous?.controlId === controlsId || next?.controlId === controlsId);
     const beforeState = previous ? overlayState(previous) : null;
     const afterState = next ? overlayState(next) : null;
     if (!controlled && JSON.stringify(beforeState) === JSON.stringify(afterState)) return null;
