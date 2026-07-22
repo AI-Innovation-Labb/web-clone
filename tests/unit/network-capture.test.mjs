@@ -150,6 +150,27 @@ test("fails closed for encoded URL delimiters and preserves compound header punc
   assert.match(headers["content-security-policy"], /\[REDACTED\], next/);
 });
 
+test("fails closed for arbitrary nested URL encoding and retains scheme-relative hosts", () => {
+  const nested = [
+    "https://example.test/report%25253Ftoken%25253Dtriple-secret",
+    "/report%25252523email%2525253Dperson%25252540example.com",
+    "https://example.test/%25252540person",
+    "https://example.test/%25ambiguous",
+  ];
+  for (const value of nested) assert.equal(sanitizeUrl(value), "[REDACTED]", value);
+
+  const headers = redactHeaders({
+    "content-security-policy": "report-uri /report%25253Ftoken%25253Dheader-secret; report-to https://example.test/%25252540person",
+  });
+  assert.doesNotMatch(JSON.stringify(headers), /header-secret|person/);
+  assert.equal(sanitizeUrl("//cdn.example.test/assets/app.js?token=cdn-secret"), "//cdn.example.test/assets/app.js?token=%5BREDACTED%5D");
+});
+
+test("permits empty identifier arrays as structured machine data", () => {
+  const fixture = sanitizeFixtureBody(JSON.stringify({ tags: [], categories: [] }), "application/json");
+  assert.deepEqual(JSON.parse(fixture.text), { tags: [], categories: [] });
+});
+
 test("redacts null and non-string URL schema values instead of coercing them to a path", () => {
   const fixture = sanitizeFixtureBody(JSON.stringify({ url: null, href: 42, src: false }), "application/json");
   const value = JSON.parse(fixture.text);

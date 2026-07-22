@@ -79,14 +79,17 @@ function looksLikeUrlBearingValue(value) {
 export function sanitizeUrl(value) {
   if (typeof value !== "string" || !value) return REDACTED;
   const input = value;
-  if (/%(?:25)?(?:3f|23)/i.test(input)) return REDACTED;
+  if (/%(?:25)*(?:3f|23)/i.test(input)) return REDACTED;
+  const schemeRelative = input.startsWith("//");
   const absolute = /^https?:\/\//i.test(input);
   try {
     const url = new URL(input, "https://redaction.invalid");
+    if (/%(?:25)*(?:40|25)/i.test(url.pathname)) return REDACTED;
     url.username = "";
     url.password = "";
     url.hash = "";
     for (const key of new Set(url.searchParams.keys())) url.searchParams.set(key, REDACTED);
+    if (schemeRelative) return `//${url.host}${url.pathname}${url.search}`;
     return absolute ? url.href : `${url.pathname}${url.search}`;
   } catch {
     return REDACTED;

@@ -20,10 +20,10 @@ async function serve(t, document) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function probe(url, out) {
-  await execFile(process.execPath, ["scripts/interaction-probe.mjs", "--url", url, "--out", out, "--label", "state", "--max-hovers", "0", "--max-clicks", "1", "--wait", "0"], { cwd: root });
+async function probe(url, out, { maxHovers = 0, maxClicks = 1, type = "click", action = () => true } = {}) {
+  await execFile(process.execPath, ["scripts/interaction-probe.mjs", "--url", url, "--out", out, "--label", "state", "--max-hovers", String(maxHovers), "--max-clicks", String(maxClicks), "--wait", "0"], { cwd: root });
   const result = JSON.parse(await readFile(path.join(out, "state-interactions.json"), "utf8"));
-  return result.actions.find((action) => action.type === "click").observable;
+  return result.actions.find((item) => item.type === type && action(item)).observable;
 }
 
 test("probe semantic state ignores decorative DOM but detects interactive state changes", async (t) => {
@@ -61,7 +61,46 @@ test("probe semantic state binds post-action state to the acted control identity
     probe(wrongTarget, path.join(workspace, "wrong-target")),
   ]);
 
-  assert.match(expected.semanticState.actedTarget.controlKey, /^interactive:1:button:/);
+  assert.equal(expected.semanticState.actedTarget.actionKey, "click:button:none:none");
   assert.equal(expected.semanticState.actedTarget.state.attributes["aria-expanded"], "true");
+  assert.notEqual(expected.semanticHash, actual.semanticHash);
+});
+
+test("probe semantic delta ignores an unrelated interactive control before the acted button", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-action-delta-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const page = (prefix) => `<!doctype html><body>${prefix}<button aria-expanded="false">Menu</button><script>document.querySelector('button').onclick=event=>event.currentTarget.setAttribute('aria-expanded','true')</script></body>`;
+  const original = await serve(t, page(""));
+  const decorated = await serve(t, page("<a href=\"#decoration\">Decorative link</a>"));
+  const selectMenu = (item) => item.meta?.tag === "button";
+  const [source, clone] = await Promise.all([
+    probe(original, path.join(workspace, "source"), { maxClicks: 2, action: selectMenu }),
+    probe(decorated, path.join(workspace, "clone"), { maxClicks: 2, action: selectMenu }),
+  ]);
+  assert.equal(source.semanticHash, clone.semanticHash);
+});
+
+test("probe semantic delta records the action type for hovered controls", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-hover-action-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const origin = await serve(t, "<!doctype html><body><button>Menu</button></body>");
+  const hover = await probe(origin, path.join(workspace, "hover"), { maxHovers: 1, maxClicks: 0, type: "hover" });
+  assert.equal(hover.semanticState.actedTarget.actionKey, "hover:button:none:none");
+});
+
+test("probe semantic delta binds an acted target to its controlled overlay", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-overlay-binding-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const source = await serve(t, `<!doctype html><body>
+    <button aria-controls="first" aria-expanded="false">Open</button><dialog id="first">First</dialog><dialog id="second">Second</dialog>
+    <script>document.querySelector('button').onclick=()=>first.showModal()</script></body>`);
+  const wrongOverlay = await serve(t, `<!doctype html><body>
+    <button aria-controls="first" aria-expanded="false">Open</button><dialog id="first">First</dialog><dialog id="second">Second</dialog>
+    <script>document.querySelector('button').onclick=()=>second.showModal()</script></body>`);
+  const [expected, actual] = await Promise.all([
+    probe(source, path.join(workspace, "source")),
+    probe(wrongOverlay, path.join(workspace, "wrong")),
+  ]);
+  assert.equal(expected.semanticState.overlays[0].binding, "controlled-by-acted-target");
   assert.notEqual(expected.semanticHash, actual.semanticHash);
 });

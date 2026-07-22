@@ -220,7 +220,7 @@ test("explicit reviewed items can complete without route defaults", () => {
   assert.equal(inventory.status, "complete");
 });
 
-test("reviewed rights require item-specific provenance except explicit route-content records", () => {
+test("reviewed rights require item-specific provenance and only builder-created route content uses a route URL", () => {
   const reviewed = { status: "reviewed", ownership: "owned", reuseDecision: "reuse", applicability: "applicable" };
   const base = {
     url: "https://x.test/products/widget",
@@ -238,7 +238,7 @@ test("reviewed rights require item-specific provenance except explicit route-con
   assert.equal(missing.items[0].sections[0].rights.status, "pending-review");
   assert.equal(missing.items[0].images[0].rights.status, "pending-review");
 
-  const routeFallback = buildContentInventory([{
+  const kindSpoof = buildContentInventory([{
     ...base,
     sections: [{ kind: "route-content", body: "Copy", rights: reviewed }],
     bodyCopy: [{ kind: "route-content", text: "Body", rights: reviewed }],
@@ -246,20 +246,34 @@ test("reviewed rights require item-specific provenance except explicit route-con
     media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
     downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
   }]);
-  assert.notEqual(routeFallback.status, "complete");
-  assert.equal(routeFallback.items[0].images[0].rights.status, "pending-review");
+  assert.notEqual(kindSpoof.status, "complete");
+  assert.equal(kindSpoof.items[0].sections[0].rights.status, "pending-review");
+  assert.equal(kindSpoof.items[0].images[0].rights.status, "pending-review");
 
-  const routeContent = buildContentInventory([{
-    ...base,
-    sections: [{ kind: "route-content", body: "Copy", rights: reviewed }],
-    bodyCopy: [{ kind: "route-content", text: "Body", rights: reviewed }],
-    images: [{ src: "/widget.png", rights: { ...reviewed, provenance: "asset:widget" } }],
-    media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
-    downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
+  const syntheticRouteContent = buildContentInventory([{
+    url: "https://x.test/policies/data",
+    legalText: "Privacy Policy",
+    legalRights: reviewed,
+    contentStatus: { copy: "not-applicable", media: "not-applicable" },
   }]);
-  assert.equal(routeContent.status, "complete");
-  assert.equal(routeContent.items[0].sections[0].rights.provenance, "https://x.test/products/widget");
-  assert.equal(routeContent.items[0].contentItems[0].rights.provenance, "https://x.test/products/widget");
+  assert.equal(syntheticRouteContent.status, "complete");
+  assert.equal(syntheticRouteContent.items[0].routeContentItems[0].kind, "route-content");
+  assert.equal(syntheticRouteContent.items[0].routeContentItems[0].rights.provenance, "https://x.test/policies/data");
+
+  for (const provenance of [
+    "https://x.test:443/products/widget/?audit=1#copy",
+    "/products/widget/?audit=1#copy",
+  ]) {
+    const equivalentRoute = buildContentInventory([{
+      ...base,
+      sections: [{ body: "Copy", sourceEvidence: "capture:section-1", rights: reviewed }],
+      bodyCopy: [{ text: "Body", sourceEvidence: "capture:body-1", rights: reviewed }],
+      images: [{ src: "/widget.png", rights: { ...reviewed, provenance } }],
+      media: [{ src: "/demo.mp4", rights: { ...reviewed, provenance: "asset:demo" } }],
+      downloads: [{ url: "/guide.pdf", rights: { ...reviewed, provenance: "asset:guide" } }],
+    }]);
+    assert.equal(equivalentRoute.items[0].images[0].rights.status, "pending-review", provenance);
+  }
 });
 
 test("legal priority recognizes compound policies before company pages without broad title matching", () => {
@@ -272,6 +286,11 @@ test("legal priority recognizes compound policies before company pages without b
   assert.equal(isLegalPage({ pathname: "/products/cookie-policy", title: "Cookie Policy", h1: ["Cookie Policy"] }), false);
   assert.equal(isLegalPage({ pathname: "/company/privacy-policy", title: "Privacy Policy", h1: ["Privacy Policy"] }), true);
   assert.equal(isLegalPage({ pathname: "/policies/data", title: "Not a policy", h1: ["Privacy Policy"] }), true);
+  for (const pathname of ["/resources/privacy-policy", "/insights/privacy-policy", "/articles/terms", "/solutions/privacy-policy", "/case-studies/privacy-policy", "/careers/terms"]) {
+    assert.equal(isLegalPage({ pathname, title: "Privacy Policy", h1: ["Privacy Policy"] }), false, pathname);
+  }
+  assert.equal(isLegalPage({ pathname: "/en/company/privacy-policy", title: "Privacy Policy" }), true);
+  assert.equal(isLegalPage({ pathname: "/privacy-policy", title: "Privacy Policy" }), true);
 });
 
 test("a pending per-item rights record prevents a reviewed aggregate", () => {

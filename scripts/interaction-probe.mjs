@@ -129,14 +129,7 @@ async function hashSnapshot(page, state) {
       const hit = document.elementFromPoint(x, y);
       return Boolean(hit && (hit === node || node.contains(hit) || hit.contains(node)));
     };
-    const interactiveNodes = Array.from(document.querySelectorAll("button,a[href],summary,input,textarea,select,[role='button'],[tabindex]"));
-    const controlKeyFor = (node) => {
-      const tag = node.tagName.toLowerCase();
-      const role = node.getAttribute("role") || "none";
-      const inputType = node.getAttribute("type") || "none";
-      return `interactive:${interactiveNodes.indexOf(node) + 1}:${tag}:${role}:${inputType}`;
-    };
-    const describe = (node, controlKey = "") => {
+    const describe = (node, overlayKey = "") => {
       const attributes = Object.fromEntries(semanticAttributes
         .filter((name) => node.hasAttribute(name))
         .map((name) => [name, node.getAttribute(name) || true]));
@@ -146,7 +139,8 @@ async function hashSnapshot(page, state) {
       if ("selected" in node) native.selected = Boolean(node.selected);
       if ("disabled" in node) native.disabled = Boolean(node.disabled);
       return {
-        controlKey,
+        overlayKey,
+        controlId: node.id || "",
         tag: node.tagName.toLowerCase(),
         role: node.getAttribute("role") || "",
         inputType: node.getAttribute("type") || "",
@@ -155,12 +149,16 @@ async function hashSnapshot(page, state) {
         native,
       };
     };
-    const overlays = Array.from(document.querySelectorAll("dialog,[role='dialog'],[aria-modal='true'],[popover],.popover,.modal,.drawer,.menu,[role='menu']")).map(describe);
-    const interactiveStates = interactiveNodes.map((node) => describe(node, controlKeyFor(node)));
-    return { htmlHash: hash(html), observableState: { overlays, interactiveStates } };
+    const overlayNodes = Array.from(document.querySelectorAll("dialog,[role='dialog'],[aria-modal='true'],[popover],.popover,.modal,.drawer,.menu,[role='menu']"));
+    const overlays = overlayNodes.map((node) => {
+      const kind = node.getAttribute("role") || node.tagName.toLowerCase();
+      const ordinal = overlayNodes.filter((candidate, index) => index <= overlayNodes.indexOf(node)
+        && (candidate.getAttribute("role") || candidate.tagName.toLowerCase()) === kind).length;
+      return describe(node, `overlay:${kind}:${ordinal}`);
+    });
+    return { htmlHash: hash(html), observableState: { overlays } };
   });
-  const observableState = normalizeObservableState(hashes.observableState);
-  return { ...state, htmlHash: hashes.htmlHash, observableState, semanticHash: semanticObservableHash(observableState) };
+  return { ...state, htmlHash: hashes.htmlHash, observableState: hashes.observableState, semanticHash: semanticObservableHash(hashes.observableState) };
 }
 
 async function candidates(page) {
@@ -203,7 +201,8 @@ async function candidates(page) {
           tag,
           type: node.getAttribute("type") || "",
           role: node.getAttribute("role") || "",
-          controlKey: `interactive:${interactiveNodes.indexOf(node) + 1}:${tag}:${node.getAttribute("role") || "none"}:${node.getAttribute("type") || "none"}`,
+          actionKey: `click:${tag}:${node.getAttribute("role") || "none"}:${node.getAttribute("type") || "none"}`,
+          ariaControls: node.getAttribute("aria-controls") || "",
           href,
           text: text(node).slice(0, 120),
           ariaLabel: node.getAttribute("aria-label") || "",
@@ -278,13 +277,35 @@ async function captureAction(page, outDir, index, action, before) {
   const screenshotPath = path.join(outDir, "screenshots", screenshotName);
   await page.screenshot({ path: screenshotPath, fullPage: true });
   const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
+  const actedTargetState = action.selector ? await page.locator(action.selector).first().evaluate((node) => {
+    const attributes = Object.fromEntries(["open", "hidden", "aria-hidden", "aria-expanded", "aria-selected", "aria-checked", "aria-pressed", "aria-modal", "popover", "selected", "checked", "disabled"]
+      .filter((name) => node.hasAttribute(name)).map((name) => [name, node.getAttribute(name) || true]));
+    const style = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const native = {};
+    if ("checked" in node) native.checked = Boolean(node.checked);
+    if ("open" in node) native.open = Boolean(node.open);
+    if ("selected" in node) native.selected = Boolean(node.selected);
+    if ("disabled" in node) native.disabled = Boolean(node.disabled);
+    return { tag: node.tagName.toLowerCase(), role: node.getAttribute("role") || "", inputType: node.getAttribute("type") || "", visible: Boolean(rect.width && rect.height) && !node.hidden && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0, attributes, native };
+  }).catch(() => ({ removed: true })) : {};
+  const publicOverlay = ({ controlId, ...overlay }) => overlay;
+  const beforeOverlays = new Map((before.observableState.overlays || []).map((overlay) => [overlay.overlayKey, publicOverlay(overlay)]));
+  const overlays = (after.observableState.overlays || []).filter((overlay) => {
+    const previous = beforeOverlays.get(overlay.overlayKey);
+    return overlay.controlId === action.meta?.ariaControls || JSON.stringify(publicOverlay(overlay)) !== JSON.stringify(previous || {});
+  }).map((overlay) => ({
+    ...publicOverlay(overlay),
+    ...(overlay.controlId === action.meta?.ariaControls ? { binding: "controlled-by-acted-target" } : {}),
+  }));
   const observableState = normalizeObservableState({
-    ...after.observableState,
     actedTarget: {
-      type: action.type,
-      controlKey: action.meta?.controlKey || "",
-      state: after.observableState.interactiveStates.find((item) => item.controlKey === action.meta?.controlKey) || {},
+      actionKey: action.meta?.actionKey
+        ? action.meta.actionKey.replace(/^click:/, `${action.type}:`)
+        : `${action.type}:page`,
+      state: actedTargetState,
     },
+    overlays,
   });
   const observable = {
     changed: hasChanged(before, after),

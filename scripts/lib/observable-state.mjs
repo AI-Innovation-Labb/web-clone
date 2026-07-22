@@ -13,12 +13,10 @@ function normalizedEntries(entries = []) {
 export function normalizeObservableState({ actedTarget = {}, overlays = [], interactiveStates = [] } = {}) {
   return stableValue({
     actedTarget: {
-      type: actedTarget.type || "",
-      controlKey: actedTarget.controlKey || "",
+      actionKey: actedTarget.actionKey || "",
       state: stableValue(actedTarget.state || {}),
     },
-    overlays: normalizedEntries(overlays),
-    interactiveStates: normalizedEntries(interactiveStates),
+    overlays: normalizedEntries(overlays.map(({ controlId, ...overlay }) => overlay)),
   });
 }
 
