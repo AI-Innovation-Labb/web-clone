@@ -97,12 +97,24 @@ function captureIdentity(capture) {
   }));
 }
 
+function isExactViewportCapture(capture) {
+  return (capture?.captureType === "exact-viewport" || capture?.exactViewport === true)
+    && capture?.fullPage !== true && capture?.structuralEvidence !== true;
+}
+
+function inMetricDomain(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 function visualAssessment(visualDiff, requiredCaptureIdentities = []) {
   const entries = visualEntries(visualDiff);
   if (!entries.length) return { status: "not-run", entries: [] };
   if (entries.some(dimensionMismatch)) return { status: "fail", entries, reason: "PNG dimensions must match." };
   const complete = entries.every((entry) => Number.isFinite(entry.diffPixelRatio) && Number.isFinite(entry.ssim));
   if (!complete) return { status: "fail", entries, reason: "Visual metrics are incomplete." };
+  if (!entries.every((entry) => inMetricDomain(entry.diffPixelRatio) && inMetricDomain(entry.ssim))) {
+    return { status: "fail", entries, reason: "Visual metrics must stay within the 0..1 metric domains." };
+  }
   const tolerance = visualDiff?.tolerances;
   const domainsValid = Number.isFinite(tolerance?.maxDiffPixelRatio)
     && tolerance.maxDiffPixelRatio >= 0 && tolerance.maxDiffPixelRatio <= 1
@@ -114,9 +126,9 @@ function visualAssessment(visualDiff, requiredCaptureIdentities = []) {
   const samples = Array.isArray(source?.samples) ? source.samples : [];
   const sampleDomainsValid = samples.every((sample) =>
     Boolean(String(sample?.id || "").trim())
-    && (sample.capture?.captureType === "exact-viewport" || sample.capture?.exactViewport === true)
-    && Number.isFinite(sample?.diffPixelRatio) && sample.diffPixelRatio >= 0 && sample.diffPixelRatio <= 1
-    && Number.isFinite(sample?.ssim) && sample.ssim >= 0 && sample.ssim <= 1);
+    && isExactViewportCapture(sample.capture)
+    && inMetricDomain(sample?.diffPixelRatio)
+    && inMetricDomain(sample?.ssim));
   const sourceValid = source?.type === "source-repeat"
     && Number.isInteger(source.sampleCount) && source.sampleCount >= 2
     && source.sampleCount === samples.length
@@ -185,7 +197,7 @@ function routeAssessment(originalRoutes, cloneRoutes) {
   const original = originalRecords.filter(isUsableRoute);
   const clone = cloneRecords.filter(isUsableRoute);
   const inScopeRequired = (route) => route?.inScope !== false && route?.required !== false;
-  const requiredSkipped = (route) => route?.inScope !== false && route?.required === true;
+  const requiredSkipped = inScopeRequired;
   const sourceFailures = [
     ...(originalRoutes?.failed || []).filter(inScopeRequired),
     ...(originalRoutes?.skipped || []).filter(requiredSkipped),
@@ -275,23 +287,33 @@ function actionIdentity(action, evidence) {
   }));
 }
 
-function observableOutcome(action) {
-  if (action.expected !== undefined) return action.expected;
-  if (action.outcome !== undefined) return action.outcome;
+function countDelta(before, after) {
+  const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
+  return Object.fromEntries([...countKeys].sort().map((key) => [
+    key,
+    Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),
+  ]));
+}
+
+function normalizedOutcome(candidate, action) {
   const before = action.before || {};
   const after = action.after || {};
-  const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
+  const outcome = candidate && typeof candidate === "object" ? candidate : {};
+  const suppliedDelta = outcome.countDelta && typeof outcome.countDelta === "object" ? outcome.countDelta : null;
   return {
-    changed: Boolean(action.changed),
-    url: routePath(after.url || ""),
-    activeElement: after.activeElement || "",
-    scrollDelta: Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null,
-    htmlChanged: before.htmlHash && after.htmlHash ? before.htmlHash !== after.htmlHash : null,
-    countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
-      key,
-      Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),
-    ])),
+    changed: outcome.changed ?? Boolean(action.changed),
+    url: routePath(outcome.url ?? after.url ?? ""),
+    state: outcome.state ?? action.state ?? action.meta?.state ?? "",
+    activeElement: outcome.activeElement ?? after.activeElement ?? "",
+    scrollDelta: Number.isFinite(outcome.scrollDelta) ? outcome.scrollDelta
+      : (Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null),
+    resultingHash: String(outcome.resultingHash ?? outcome.htmlHash ?? outcome.domHash ?? after.htmlHash ?? ""),
+    countDelta: suppliedDelta ? stableValue(suppliedDelta) : countDelta(before, after),
   };
+}
+
+function observableOutcome(action) {
+  return normalizedOutcome(action.expected ?? action.outcome ?? action.observable, action);
 }
 
 function indexedActions(evidence) {
@@ -379,9 +401,7 @@ function reconAssessment(original, clone) {
     return { status: "fail", reason: "Original and clone required viewport declarations do not match." };
   }
   const requiredKeys = new Set(originalRequiredKeys);
-  const exactCaptures = (evidence) => evidence.captures.filter((capture) =>
-    (capture.captureType === "exact-viewport" || capture.exactViewport === true)
-    && capture.fullPage !== true && capture.structuralEvidence !== true);
+  const exactCaptures = (evidence) => evidence.captures.filter(isExactViewportCapture);
   const hasRequired = (evidence) => {
     const captured = new Set(exactCaptures(evidence).map((capture) => viewportKey(capture.viewport)));
     return [...requiredKeys].every((key) => captured.has(key));

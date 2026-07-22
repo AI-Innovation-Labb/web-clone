@@ -106,7 +106,12 @@ async function snapshot(page) {
 
 async function hashSnapshot(page, state) {
   const htmlHash = await page.evaluate(() => {
-    const html = document.documentElement.outerHTML;
+    const root = document.documentElement.cloneNode(true);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    const comments = [];
+    while (walker.nextNode()) comments.push(walker.currentNode);
+    for (const comment of comments) comment.remove();
+    const html = root.outerHTML;
     let hash = 0;
     for (let i = 0; i < html.length; i += 1) {
       hash = ((hash << 5) - hash + html.charCodeAt(i)) | 0;
@@ -228,11 +233,25 @@ async function captureAction(page, outDir, index, action, before) {
   const screenshotName = `${String(index + 1).padStart(2, "0")}-${safeFileName(`${action.type}-${action.target || action.selector || "page"}`)}-${shortHash(JSON.stringify(action))}.png`;
   const screenshotPath = path.join(outDir, "screenshots", screenshotName);
   await page.screenshot({ path: screenshotPath, fullPage: true });
+  const countKeys = new Set([...Object.keys(before.counts || {}), ...Object.keys(after.counts || {})]);
+  const observable = {
+    changed: hasChanged(before, after),
+    url: after.url,
+    state: action.state || action.meta?.state || "",
+    activeElement: after.activeElement || "",
+    scrollDelta: Number.isFinite(after.scrollY) && Number.isFinite(before.scrollY) ? after.scrollY - before.scrollY : null,
+    resultingHash: after.htmlHash || "",
+    countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
+      key,
+      Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),
+    ])),
+  };
   return {
     ...action,
     before,
     after,
-    changed: hasChanged(before, after),
+    changed: observable.changed,
+    observable,
     screenshot: path.relative(outDir, screenshotPath),
   };
 }

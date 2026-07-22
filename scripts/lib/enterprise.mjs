@@ -105,6 +105,10 @@ const FAMILY_BY_PAGE_TYPE = {
   unknown: "unknown",
 };
 
+const REVIEWED_OWNERSHIP = new Set(["owned", "licensed", "third-party"]);
+const REVIEWED_REUSE = new Set(["reuse", "replace", "remove"]);
+const RIGHTS_STATUS = new Set(["reviewed", "pending-review", "not-applicable"]);
+
 function routePathname(route) {
   if (route?.pathname) return String(route.pathname);
   try {
@@ -168,6 +172,10 @@ export function classifyPageType(route = {}) {
   return "unknown";
 }
 
+export function isLegalPage(route = {}) {
+  return classifyPageType(route) === "legal";
+}
+
 export function templateFamily(pageType) {
   return FAMILY_BY_PAGE_TYPE[pageType] || "unknown";
 }
@@ -184,7 +192,8 @@ export function buildTemplateMap(routes = []) {
   }
   return {
     schemaVersion: 1,
-    status: routes.some((route) => route.inScope !== false && route.required !== false && route.captureStatus === "failed") ? "partial" : "complete",
+    status: routes.length === 0 ? "pending-review"
+      : (routes.some((route) => route.inScope !== false && route.required !== false && route.captureStatus === "failed") ? "partial" : "complete"),
     sharedShell: {},
     templates: [...templates.values()].sort((a, b) => a.family.localeCompare(b.family)),
   };
@@ -194,20 +203,29 @@ export function buildContentInventory(routes = []) {
   const missing = new Set();
   if (!routes.length) missing.add("routes");
   const rightsFor = (route, item = {}) => {
-    if (item?.rights?.status) return item.rights;
-    if (route.ownership && route.reuseDecision) {
+    const supplied = item?.rights || {};
+    const ownership = supplied.ownership || route.ownership || "unclassified";
+    const reuseDecision = supplied.reuseDecision || route.reuseDecision || "unclassified";
+    const provenance = supplied.provenance || item.src || item.href || item.url || route.url || "";
+    const applicability = supplied.applicability || "applicable";
+    const reviewed = supplied.status === "reviewed" || (!supplied.status
+      && REVIEWED_OWNERSHIP.has(ownership) && REVIEWED_REUSE.has(reuseDecision));
+    if (reviewed && RIGHTS_STATUS.has("reviewed") && REVIEWED_OWNERSHIP.has(ownership)
+        && REVIEWED_REUSE.has(reuseDecision) && provenance && applicability === "applicable") {
       return {
         status: "reviewed",
-        ownership: route.ownership,
-        reuseDecision: route.reuseDecision,
-        provenance: item.src || item.href || item.url || route.url || "",
+        ownership,
+        reuseDecision,
+        provenance,
+        applicability,
       };
     }
     return {
       status: "pending-review",
       ownership: "unclassified",
       reuseDecision: "unclassified",
-      provenance: item.src || item.href || item.url || route.url || "",
+      provenance,
+      applicability,
     };
   };
   const withRights = (route, item) => ({ ...item, rights: rightsFor(route, item) });
@@ -215,13 +233,21 @@ export function buildContentInventory(routes = []) {
     const sections = Array.isArray(route.sections) ? route.sections : [];
     const bodyCopy = Array.isArray(route.bodyCopy) ? route.bodyCopy : (route.bodyCopy ? [route.bodyCopy] : []);
     const mediaItems = [...(route.media || []), ...(route.videos || []), ...(route.images || [])];
+    const rightsItems = [
+      ...sections,
+      ...bodyCopy.map((text) => ({ text })),
+      ...mediaItems,
+      ...(route.legalLinks || []),
+      ...(route.downloads || []).map((url) => ({ url })),
+    ];
     const copyApplicable = route.contentStatus?.copy === "not-applicable";
     const mediaApplicable = route.contentStatus?.media === "not-applicable";
     const pageType = route.pageType || classifyPageType(route);
     if (!copyApplicable && !sections.some((item) => item?.body) && !bodyCopy.some(Boolean)) missing.add("copy");
     if (!mediaApplicable && mediaItems.length === 0) missing.add("media");
     if (pageType === "legal" && !String(route.legalText || "").trim()) missing.add("legal");
-    if (!route.ownership || !route.reuseDecision) missing.add("ownership-reuse");
+    if (!REVIEWED_OWNERSHIP.has(route.ownership) || !REVIEWED_REUSE.has(route.reuseDecision)) missing.add("ownership-reuse");
+    if (rightsItems.some((item) => rightsFor(route, item).status !== "reviewed")) missing.add("ownership-reuse");
     if (route.inScope !== false && route.required !== false && route.captureStatus === "failed") missing.add("required-captures");
   }
   return {

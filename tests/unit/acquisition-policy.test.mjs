@@ -97,3 +97,18 @@ test("crawl and mirror both invoke the shared robots precheck before browser lau
     assert.ok(source.indexOf("fetchRobotsPolicy(") < source.indexOf("launchChromium("), name);
   }
 });
+
+test("robots policy fails closed for prose or a login challenge with fake directives", async () => {
+  const response = (content) => new Response(content, {
+    status: 200,
+    headers: { "content-type": "text/plain" },
+  });
+  for (const content of [
+    "Please sign in before crawling\nUser-agent: *\nAllow: /",
+    "Challenge passed\nUser-agent: *\nDisallow:",
+  ]) {
+    const policy = await fetchRobotsPolicy("https://example.test/public", { fetchImpl: async () => response(content) });
+    assert.equal(policy.allowed, false);
+    assert.match(policy.reason, /syntax|unsafe|malformed/i);
+  }
+});

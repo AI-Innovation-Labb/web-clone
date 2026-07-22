@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
+import { isLegalPage } from "./lib/enterprise.mjs";
 import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
 import { isMain } from "./lib/runtime.mjs";
 
@@ -165,10 +166,7 @@ async function collectPage(page) {
     const legalLinks = Array.from(document.querySelectorAll("a[href]")).filter((anchor) =>
       /privacy|terms|legal|cookie|隐私|条款/i.test(`${anchor.href} ${text(anchor)}`),
     ).map((anchor) => ({ text: text(anchor).slice(0, 240), href: anchor.href }));
-    const isLegalRoute = /\/(privacy|terms|legal|cookie|隐私|条款)(?:\/|$)/i.test(location.pathname);
-    const legalText = isLegalRoute
-      ? text(document.querySelector("main,article") || document.body).slice(0, 20000)
-      : "";
+    const legalBody = text(document.querySelector("main,article") || document.body).slice(0, 20000);
     const structuredDataTypes = Array.from(document.querySelectorAll("script[type='application/ld+json']")).flatMap((node) => {
       try {
         const value = JSON.parse(node.textContent);
@@ -199,13 +197,14 @@ async function collectPage(page) {
       bodyCopy,
       media,
       videos,
-      legalText,
+      legalText: "",
       legalLinks,
       contentStatus: {
         copy: sections.some((section) => section.body) || bodyCopy.length ? "observed" : "pending-review",
         media: media.length || document.images.length ? "observed" : "pending-review",
-        legal: isLegalRoute ? (legalText ? "observed" : "pending-review") : "not-applicable",
+        legal: "not-applicable",
       },
+      legalBody,
       h1: Array.from(document.querySelectorAll("h1")).map((node) => text(node)).filter(Boolean).slice(0, 8),
       headings,
       scrollHeight: document.documentElement.scrollHeight,
@@ -309,6 +308,10 @@ export async function runRouteCrawl(args) {
           await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {});
           if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
           const data = await collectPage(page);
+          if (isLegalPage({ url: data.href, title: data.title, h1: data.h1 })) {
+            data.legalText = data.legalBody;
+            data.contentStatus.legal = data.legalText ? "observed" : "pending-review";
+          }
           const screenshotName = routeFileName(current.url);
           const screenshotPath = path.join(screenshotsDir, screenshotName);
           await page.screenshot({ path: screenshotPath, fullPage: true });

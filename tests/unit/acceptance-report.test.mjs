@@ -530,3 +530,75 @@ test("interaction gates reject duplicate and errored actions but ignore branded 
   assert.match(errored, /Interaction evidence \| fail \|.*error/i);
   assert.match(branded, /Interaction evidence \| pass \|/);
 });
+
+test("visual gates reject out-of-domain measurements and structural source-repeat samples", () => {
+  const capture = {
+    captureType: "exact-viewport", route: "/", viewport: { width: 1440, height: 900 }, state: "default", deviceScaleFactor: 1,
+  };
+  const recon = { requiredViewports: [capture.viewport], captures: [capture] };
+  const source = {
+    type: "source-repeat", sampleCount: 2, derivation: "source repeat", samples: [
+      { id: "one", capture, diffPixelRatio: 0, ssim: 1 },
+      { id: "two", capture, diffPixelRatio: 0, ssim: 1 },
+    ],
+  };
+  const invalidMetric = buildAcceptanceReport({
+    mode: "faithful-migration", original: recon, clone: recon,
+    visualDiff: { capture, diffPixelRatio: 1.1, ssim: 1, tolerances: { maxDiffPixelRatio: 0, minSsim: 1, source } },
+  });
+  const structuralRepeat = buildAcceptanceReport({
+    mode: "faithful-migration", original: recon, clone: recon,
+    visualDiff: {
+      capture, diffPixelRatio: 0, ssim: 1,
+      tolerances: {
+        maxDiffPixelRatio: 0, minSsim: 1,
+        source: { ...source, samples: source.samples.map((sample) => ({ ...sample, capture: { ...capture, fullPage: true, structuralEvidence: true } })) },
+      },
+    },
+  });
+
+  assert.match(invalidMetric, /Visual comparison \| fail \|.*0\.\.1/i);
+  assert.match(structuralRepeat, /Visual comparison \| manual-review \|.*source-repeat/i);
+});
+
+test("default-required skipped source routes fail after normalized deduplication", () => {
+  const originalRoutes = {
+    routes: [{ url: "https://original.test/", status: 200 }],
+    skipped: [{ url: "https://original.test/private", captureStatus: "skipped", reason: "timeout" }],
+  };
+  const cloneRoutes = { routes: [
+    { url: "https://clone.test/", status: 200 },
+    { url: "https://clone.test/private", status: 200 },
+  ] };
+  const markdown = buildAcceptanceReport({ mode: "faithful-migration", originalRoutes, cloneRoutes });
+
+  assert.match(markdown, /Route coverage \| fail/);
+});
+
+test("normalizes explicit and captured interaction outcomes without losing DOM result hashes", () => {
+  const base = {
+    route: "/", type: "click", selector: "#menu", state: "open", changed: true,
+    before: { url: "https://source.test/", htmlHash: "before", scrollY: 0, counts: { dialogs: 0 } },
+  };
+  const explicit = {
+    ...base,
+    expected: {
+      state: "open", resultingHash: "menu-open", url: "/", activeElement: "", scrollDelta: 0, countDelta: { dialogs: 1 },
+      title: "Source navigation", bodyTextStart: "Source copy",
+    },
+  };
+  const captured = {
+    ...base,
+    before: { ...base.before, url: "https://clone.test/" },
+    after: { url: "https://clone.test/", htmlHash: "menu-open", scrollY: 0, counts: { dialogs: 1 }, title: "Clone navigation", bodyTextStart: "Clone copy" },
+  };
+  const sameResult = buildAcceptanceReport({
+    mode: "branded-recreation", originalInteractions: { actions: [explicit] }, cloneInteractions: { actions: [captured] },
+  });
+  const differentDom = buildAcceptanceReport({
+    mode: "branded-recreation", originalInteractions: { actions: [{ ...base, after: { ...captured.after, htmlHash: "source-open" } }] }, cloneInteractions: { actions: [captured] },
+  });
+
+  assert.match(sameResult, /Interaction evidence \| pass/);
+  assert.match(differentDom, /Interaction evidence \| fail/);
+});

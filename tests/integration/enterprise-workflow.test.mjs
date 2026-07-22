@@ -106,7 +106,6 @@ test("integrates distinct fixture evidence through success and controlled failur
     await mkdir(path.join(fixture, "privacy"));
     await writeFile(path.join(fixture, "privacy", "index.html"), "<!doctype html><title>Privacy notice</title><main>Public privacy notice</main>");
   }
-  await appendFile(path.join(cloneFixture, "index.html"), "\n<!-- independently prepared clone fixture -->\n");
   const originalServer = await startFixtureServer(originalFixture);
   const cloneServer = await startFixtureServer(cloneFixture);
   t.after(async () => {

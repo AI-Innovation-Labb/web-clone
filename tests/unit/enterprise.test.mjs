@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyPageType, templateFamily, buildContentInventory, buildTemplateMap } from "../../scripts/lib/enterprise.mjs";
+import { classifyPageType, templateFamily, buildContentInventory, buildTemplateMap, isLegalPage } from "../../scripts/lib/enterprise.mjs";
 
 test("classifies common corporate routes", () => {
   assert.equal(classifyPageType({ pathname: "/", title: "Acme" }), "home");
@@ -143,6 +143,69 @@ test("empty and superficially present content inventories remain pending review"
   assert.ok(placeholders.missingAreas.includes("legal"));
   assert.ok(placeholders.missingAreas.includes("ownership-reuse"));
   assert.equal(placeholders.items[0].images[0].rights.status, "pending-review");
+});
+
+test("rights require enumerated reviewed values and legal classification uses observable title or heading", () => {
+  const invalidRights = buildContentInventory([{
+    url: "https://x.test/policies/data",
+    title: "Privacy and data policy",
+    h1: ["Privacy policy"],
+    sections: [{ body: "Privacy terms body" }],
+    bodyCopy: ["Privacy terms body"],
+    media: [],
+    videos: [],
+    legalText: "Privacy terms body",
+    contentStatus: { copy: "observed", media: "not-applicable" },
+    ownership: "unknown",
+    reuseDecision: "reuse",
+  }]);
+
+  assert.equal(invalidRights.items[0].pageType, "legal");
+  assert.equal(invalidRights.items[0].images.length, 0);
+  assert.notEqual(invalidRights.status, "complete");
+  assert.ok(invalidRights.missingAreas.includes("ownership-reuse"));
+  assert.notEqual(buildTemplateMap([]).status, "complete");
+});
+
+test("legal-page predicate recognizes a privacy document without a legal URL token", () => {
+  assert.equal(isLegalPage({
+    url: "https://x.test/policies/data",
+    title: "Privacy and data policy",
+    h1: ["Privacy policy"],
+  }), true);
+});
+
+test("a pending per-item rights record prevents a reviewed aggregate", () => {
+  const inventory = buildContentInventory([{
+    url: "https://x.test/products/widget",
+    sections: [{ body: "Public product copy" }],
+    bodyCopy: ["Public product copy"],
+    media: [],
+    videos: [],
+    images: [{ src: "/widget.png", rights: { status: "pending-review", provenance: "/widget.png", applicability: "applicable" } }],
+    contentStatus: { copy: "observed", media: "observed" },
+    ownership: "owned",
+    reuseDecision: "reuse",
+  }]);
+
+  assert.notEqual(inventory.status, "complete");
+  assert.equal(inventory.items[0].images[0].rights.status, "pending-review");
+});
+
+test("enterprise inventory CLI does not mark empty aggregates complete", () => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "web-clone-enterprise-empty-"));
+  const sourceRouteMap = path.join(projectDir, "source-routes.json");
+  fs.writeFileSync(sourceRouteMap, JSON.stringify({ label: "source", url: "https://x.test", routes: [], failed: [], skipped: [] }));
+  try {
+    const result = spawnSync(process.execPath, ["scripts/enterprise-inventory.mjs", "--project", projectDir, "--routes", sourceRouteMap], { cwd: process.cwd(), encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const root = path.join(projectDir, "docs", "web-clone");
+    for (const name of ["site-inventory.json", "route-map.json", "template-map.json", "content-inventory.json"]) {
+      assert.notEqual(JSON.parse(fs.readFileSync(path.join(root, name), "utf8")).status, "complete", name);
+    }
+  } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true });
+  }
 });
 
 test("enterprise inventory CLI enriches routes and retains skipped records", () => {

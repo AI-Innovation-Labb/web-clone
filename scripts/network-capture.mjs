@@ -11,7 +11,8 @@ const SENSITIVE_HEADER = /(^|[-_])(authorization|proxy-authorization|cookie|set-
 const SENSITIVE_FIELD = /(^|[-_])(authorization|cookie|csrf|xsrf|api[-_]?key|token|secret|credential|session|password|passwd|passcode|email|e[-_]?mail|phone|mobile|private|name|first[-_]?name|last[-_]?name|full[-_]?name|address|street|city|postal|zip|latitude|longitude)([-_]|$)/i;
 const SAFE_CONTENT_TYPE = /^(application\/json|[^;]+\+json|application\/x-www-form-urlencoded)(?:;|$)/i;
 const SAFE_STRUCTURED_FIELD = /^(id|slug|type|status|title|description|summary|content|body|url|href|src|alt|label|category|categories|tag|tags|items|data|results|count|total|page|pages|next|previous|locale|language|published|updated|created)$/i;
-const URL_HEADER = /^(referer|referrer|location|content-location)$/i;
+const URL_HEADER = /^(referer|referrer|location|content-location|link|refresh)$/i;
+const URL_FIELD = /^(url|uri|href|src|link|redirect(?:-?url)?|callback(?:-?url)?)$/i;
 
 function normalizedSensitiveName(name) {
   return String(name).replace(/([a-z0-9])([A-Z])/g, "$1-$2");
@@ -63,7 +64,7 @@ export function parseArgs(argv) {
 export function redactHeaders(headers = {}) {
   return Object.fromEntries(Object.entries(headers).map(([name, value]) => [
     name,
-    isSensitiveHeader(name) ? REDACTED : (URL_HEADER.test(name) ? sanitizeUrl(value) : value),
+    isSensitiveHeader(name) ? REDACTED : (URL_HEADER.test(name) ? sanitizeUrlBearingHeader(value) : value),
   ]));
 }
 
@@ -80,6 +81,14 @@ export function sanitizeUrl(value) {
   } catch {
     return REDACTED;
   }
+}
+
+function sanitizeUrlBearingHeader(value) {
+  const input = String(value || "");
+  return input
+    .replace(/<([^>]+)>/g, (_, url) => `<${sanitizeUrl(url)}>`)
+    .replace(/(\burl\s*=\s*)(["']?)([^;\s,"']+)\2/gi, (_, prefix, quote, url) => `${prefix}${quote}${sanitizeUrl(url)}${quote}`)
+    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url));
 }
 
 function hasSessionHeaders(headers = {}) {
@@ -134,7 +143,11 @@ export function bodyCapturePolicy({
 }
 
 function redactScalar(value) {
-  return String(value)
+  const text = String(value);
+  if (/\b\d{1,6}\s+[^,\n]{1,80}\b(?:street|st\.?|road|rd\.?|avenue|ave\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|suite|floor|apartment|apt\.?|building)\b/i.test(text)
+      || /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/.test(text)) return REDACTED;
+  return text
+    .replace(/https?:\/\/[^\s<>"']+/gi, (url) => sanitizeUrl(url))
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
     .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, "[REDACTED_PHONE]")
     .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, REDACTED)
@@ -148,6 +161,7 @@ function redactStructured(value, key = "") {
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactStructured(item, name)]));
   }
   if (key && !SAFE_STRUCTURED_FIELD.test(key)) return REDACTED;
+  if (URL_FIELD.test(key)) return sanitizeUrl(value);
   return typeof value === "string" ? redactScalar(value) : value;
 }
 

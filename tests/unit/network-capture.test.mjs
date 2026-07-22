@@ -96,3 +96,19 @@ test("sanitizes JSON, form, email, phone, password, token, and private API respo
   assert.equal(sanitizeFixtureBody("query { customer { email } }", "application/graphql").safe, false);
   assert.equal(sanitizeFixtureBody("Alice lives at 1 Private Street", "text/plain").safe, false);
 });
+
+test("redacts URL-bearing headers and nested URL or free-text PII fields", () => {
+  const headers = redactHeaders({
+    link: '<https://example.test/api?signature=signed-secret>; rel="next", </api?token=relative-secret>; rel="alternate"',
+    refresh: "0; url=/next?token=relative-token",
+  });
+  const json = sanitizeFixtureBody(JSON.stringify({
+    url: "https://example.test/public?token=private-token&email=person@example.com",
+    nested: { href: "https://example.test/next?signature=signed-secret" },
+    description: "Ada Lovelace lives at 123 Private Street",
+  }), "application/json");
+
+  assert.doesNotMatch(JSON.stringify(headers), /signed-secret|relative-secret|relative-token/);
+  assert.equal(json.safe, true);
+  assert.doesNotMatch(json.text, /private-token|person@example\.com|signed-secret|Ada Lovelace|Private Street/);
+});

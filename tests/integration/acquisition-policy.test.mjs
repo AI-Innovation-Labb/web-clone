@@ -46,11 +46,16 @@ test("browser acquisition enforces robots per URL and drains sanitized response 
       response.end("<!doctype html><html><head><title>Privacy</title></head><body><main><h1>Privacy</h1><p>We retain legal notice body text for review.</p></main></body></html>");
       return;
     }
+    if (request.url === "/policies/data") {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end("<!doctype html><html><head><title>Privacy and data policy</title></head><body><main><h1>Privacy policy</h1><p>Observable data policy body must be retained.</p></main></body></html>");
+      return;
+    }
     if (request.url === "/" || request.url === "/allowed") {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<!doctype html><html><head><title>Allowed</title></head><body>
         <main><h1>Allowed</h1><p>Public copy.</p>
-          <a href="/allowed">Allowed route</a><a href="/privacy">Privacy</a><a href="/blocked/page">Blocked route</a>
+          <a href="/allowed">Allowed route</a><a href="/privacy">Privacy</a><a href="/policies/data">Data policy</a><a href="/blocked/page">Blocked route</a>
           <img src="/blocked/secret.png" alt="Blocked asset">
         </main><script>fetch('/public/data.json'); fetch('/public/session.json')</script></body></html>`);
       return;
@@ -69,13 +74,15 @@ test("browser acquisition enforces robots per URL and drains sanitized response 
   const routesDir = path.join(workspace, "routes");
   await runCli("route-crawl.mjs", [
     "--url", origin, "--out", routesDir, "--label", "policy",
-    "--max-pages", "4", "--max-depth", "1", "--wait", "0",
+    "--max-pages", "5", "--max-depth", "1", "--wait", "0",
   ]);
   const routeMap = JSON.parse(await readFile(path.join(routesDir, "policy-route-map.json"), "utf8"));
   assert.ok(routeMap.skipped.some((item) => item.url.endsWith("/blocked/page") && item.captureStatus === "blocked-by-policy"));
   assert.ok(routeMap.blockedResources.some((item) => item.url.endsWith("/blocked/secret.png")));
   const privacy = routeMap.routes.find((item) => item.url.endsWith("/privacy"));
   assert.match(privacy?.legalText || "", /retain legal notice body text/i);
+  const dataPolicy = routeMap.routes.find((item) => item.url.endsWith("/policies/data"));
+  assert.match(dataPolicy?.legalText || "", /observable data policy body/i);
 
   const projectDir = path.join(workspace, "project");
   await mkdir(projectDir);
@@ -87,6 +94,8 @@ test("browser acquisition enforces robots per URL and drains sanitized response 
   const contentInventory = JSON.parse(await readFile(path.join(projectDir, "docs", "web-clone", "content-inventory.json"), "utf8"));
   const privacyItem = contentInventory.items.find((item) => item.url.endsWith("/privacy"));
   assert.match(privacyItem?.legalText || "", /retain legal notice body text/i);
+  const dataPolicyItem = contentInventory.items.find((item) => item.url.endsWith("/policies/data"));
+  assert.match(dataPolicyItem?.legalText || "", /observable data policy body/i);
   assert.equal(contentInventory.status, "partial");
   assert.equal(contentInventory.items[0].images[0].rights.status, "pending-review");
 

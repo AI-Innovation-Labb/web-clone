@@ -114,6 +114,7 @@ function buildSiteInventory(source, routes, skipped, status) {
 }
 
 function aggregateStatus(routes, failed) {
+  if (!routes.length && !failed.length) return "pending-review";
   const unresolved = [...routes, ...failed].filter((route) => route.inScope !== false
     && route.required !== false && (route.captureStatus === "failed" || Number(route.status) >= 400));
   if (!unresolved.length) return "complete";

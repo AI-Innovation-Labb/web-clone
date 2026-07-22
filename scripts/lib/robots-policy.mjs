@@ -1,4 +1,20 @@
 const DEFAULT_USER_AGENT = "web-clone-skill";
+const ROBOTS_DIRECTIVES = new Set([
+  "user-agent", "allow", "disallow", "sitemap", "host", "crawl-delay",
+  "request-rate", "visit-time", "clean-param", "noindex",
+]);
+
+function hasRecognizedRobotsSyntax(content) {
+  let hasUserAgent = false;
+  for (const rawLine of String(content).split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    const match = line.match(/^([a-z][a-z-]*)\s*:\s*(.*)$/i);
+    if (!match || !ROBOTS_DIRECTIVES.has(match[1].toLowerCase())) return false;
+    if (match[1].toLowerCase() === "user-agent" && match[2].trim()) hasUserAgent = true;
+  }
+  return hasUserAgent;
+}
 
 function parseGroups(content) {
   const groups = [];
@@ -101,7 +117,7 @@ export async function fetchRobotsPolicy(targetUrl, {
     if (Buffer.byteLength(content) > maxBytes) {
       return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: "robots.txt exceeds the safe size bound." };
     }
-    if (!/^\s*(?:#.*\r?\n\s*)*user-agent\s*:/im.test(content) || /<\s*!doctype|<\s*html|<\s*form/i.test(content)) {
+    if (!hasRecognizedRobotsSyntax(content) || /<\s*!doctype|<\s*html|<\s*form/i.test(content)) {
       return { status: "blocked", allowed: false, userAgent, url: robotsUrl.href, httpStatus: response.status, content: "", reason: "robots.txt syntax is malformed or contains an HTML challenge." };
     }
     const decision = evaluateRobots(content, `${target.pathname}${target.search}`, userAgent);
