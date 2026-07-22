@@ -325,6 +325,9 @@ function indexedActions(evidence) {
     if (action.required !== false && action.observable && !String(action.observable.semanticHash || "").trim()) {
       errors.push({ ...action, error: "Probe observable evidence lacks a semantic hash." });
     }
+    if (action.required !== false && action.observable?.ambiguous) {
+      errors.push({ ...action, error: action.observable.ambiguityReason || "Probe observable evidence is ambiguous." });
+    }
     const identity = actionIdentity(action, evidence);
     if (actions.has(identity)) duplicates.push(identity);
     else actions.set(identity, JSON.stringify(stableValue(observableOutcome(action))));

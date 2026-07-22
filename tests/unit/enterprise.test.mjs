@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { classifyPageType, templateFamily, buildContentInventory, buildTemplateMap, isLegalPage } from "../../scripts/lib/enterprise.mjs";
+import { PAGE_TYPE_MATCHERS, classifyPageType, templateFamily, buildContentInventory, buildTemplateMap, isLegalPage } from "../../scripts/lib/enterprise.mjs";
 
 test("classifies common corporate routes", () => {
   assert.equal(classifyPageType({ pathname: "/", title: "Acme" }), "home");
@@ -260,6 +260,7 @@ test("reviewed rights require item-specific provenance and only builder-created 
   assert.equal(syntheticRouteContent.status, "complete");
   assert.equal(syntheticRouteContent.items[0].routeContentItems[0].kind, "route-content");
   assert.equal(syntheticRouteContent.items[0].routeContentItems[0].rights.provenance, "https://x.test/policies/data");
+  assert.equal("legalTextItems" in syntheticRouteContent.items[0], false);
 
   for (const provenance of [
     "https://x.test:443/products/widget/?audit=1#copy",
@@ -316,6 +317,12 @@ test("legal priority recognizes compound policies before company pages without b
   assert.equal(isLegalPage({ pathname: "/隐私政策" }), true);
   assert.equal(isLegalPage({ pathname: "/zh-cn/隐私政策" }), true);
   assert.equal(isLegalPage({ pathname: "/公司/隐私政策" }), true);
+  for (const [name, matcher] of Object.entries(PAGE_TYPE_MATCHERS)) {
+    if (name === "legal" || name === "about") continue;
+    for (const segment of matcher.pathSegments) {
+      assert.equal(isLegalPage({ pathname: `/${segment}/privacy-policy`, title: "Privacy Policy" }), false, segment);
+    }
+  }
 });
 
 test("a pending per-item rights record prevents a reviewed aggregate", () => {

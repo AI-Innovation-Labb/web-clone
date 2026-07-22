@@ -122,3 +122,15 @@ test("controlled overlay transitions ignore ids and decorative dialogs but retai
   assert.equal(removed.semanticState.overlays[0].removed, true);
   assert.notEqual(removed.semanticHash, stable.semanticHash);
 });
+
+test("unbound same-kind overlay changes are ambiguous while a single overlay is comparable", async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), "web-clone-unbound-overlay-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const ambiguous = await serve(t, "<!doctype html><body><button>Open</button><dialog id=a>A</dialog><dialog id=b>B</dialog><script>document.querySelector('button').onclick=()=>a.showModal()</script></body>");
+  const single = await serve(t, "<!doctype html><body><button>Open</button><dialog id=a>A</dialog><script>document.querySelector('button').onclick=()=>a.showModal()</script></body>");
+  const [multiple, one] = await Promise.all([probe(ambiguous, path.join(workspace, "multiple")), probe(single, path.join(workspace, "single"))]);
+  assert.equal(multiple.ambiguous, true);
+  assert.match(multiple.ambiguityReason, /Multiple unbound dialog/i);
+  assert.equal(one.ambiguous, false);
+  assert.equal(one.semanticState.overlays[0].binding, "single-unbound:dialog");
+});

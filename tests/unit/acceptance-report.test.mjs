@@ -622,3 +622,14 @@ test("probe-shaped interaction evidence compares semantic state instead of raw p
   assert.match(sameSemantic, /Interaction evidence \| pass/);
   assert.match(differentSemantic, /Interaction evidence \| fail/);
 });
+
+test("ambiguous required overlay evidence cannot pass an interaction gate", () => {
+  const action = {
+    route: "/", type: "click", selector: "#open", changed: true,
+    observable: { semanticHash: "same", ambiguous: true, ambiguityReason: "Multiple unbound dialog overlays changed." },
+  };
+  const report = buildAcceptanceReport({
+    mode: "branded-recreation", originalInteractions: { actions: [action] }, cloneInteractions: { actions: [action] },
+  });
+  assert.match(report, /Interaction evidence \| fail/);
+});

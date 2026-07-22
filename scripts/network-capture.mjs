@@ -79,7 +79,7 @@ function looksLikeUrlBearingValue(value) {
 export function sanitizeUrl(value) {
   if (typeof value !== "string" || !value) return REDACTED;
   const input = value;
-  if (/%(?:25)*(?:3f|23)/i.test(input)) return REDACTED;
+  if (/%u[\da-f]{4}|%(?:25)*(?:3f|23)/i.test(input)) return REDACTED;
   const schemeRelative = input.startsWith("//");
   const absolute = /^https?:\/\//i.test(input);
   try {

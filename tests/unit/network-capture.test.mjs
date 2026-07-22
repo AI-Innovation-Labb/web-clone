@@ -164,6 +164,8 @@ test("fails closed for arbitrary nested URL encoding and retains scheme-relative
   });
   assert.doesNotMatch(JSON.stringify(headers), /header-secret|person/);
   assert.equal(sanitizeUrl("//cdn.example.test/assets/app.js?token=cdn-secret"), "//cdn.example.test/assets/app.js?token=%5BREDACTED%5D");
+  assert.equal(sanitizeUrl("/report%u003Ftoken=unicode-secret"), "[REDACTED]");
+  assert.equal(sanitizeUrl("/report%U003fToken=mixed-secret"), "[REDACTED]");
 });
 
 test("permits empty identifier arrays as structured machine data", () => {

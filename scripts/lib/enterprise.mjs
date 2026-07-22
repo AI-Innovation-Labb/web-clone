@@ -110,8 +110,9 @@ const REVIEWED_REUSE = new Set(["reuse", "rewrite", "replace", "omit"]);
 const RIGHTS_STATUS = new Set(["reviewed", "pending-review", "not-applicable"]);
 const LEGAL_PATH_SEGMENTS = new Set(["privacy", "privacy-policy", "terms", "terms-of-service", "terms-and-conditions", "legal", "cookie-policy", "cookies", "隐私", "隐私政策", "服务条款", "使用条款", "法律声明"]);
 const LEGAL_DOCUMENT_TEXT = new Set(["privacy policy", "terms of service", "terms and conditions", "cookie policy", "legal notice", "隐私政策", "服务条款", "使用条款", "法律声明"]);
-const CONTENT_FAMILY_CONTEXT = new Set(["product", "article", "service", "resource", "industry", "caseStudy", "careers"]
-  .flatMap((name) => PAGE_TYPE_MATCHERS[name].pathSegments));
+const CONTENT_FAMILY_CONTEXT = new Set(Object.entries(PAGE_TYPE_MATCHERS)
+  .filter(([name]) => !["legal", "about"].includes(name))
+  .flatMap(([, matcher]) => matcher.pathSegments));
 const DOCUMENT_CONTEXT = new Set(["policy", "policies", "legal", "company", "about", "about-us", "公司"]);
 
 function routePathname(route) {
@@ -350,7 +351,6 @@ export function buildContentInventory(routes = []) {
       media: (Array.isArray(route.media) ? route.media : []).map((item) => withRights(route, item)),
       videos: (Array.isArray(route.videos) ? route.videos : []).map((item) => withRights(route, item)),
       routeContentItems: routeTextItemsFor(route).filter((item) => item.__routeContent).map((item) => withRights(route, item)),
-      legalTextItems: routeTextItemsFor(route).map((item) => withRights(route, item)),
       legalText: route.legalText || "",
       legalLinks: (Array.isArray(route.legalLinks) ? route.legalLinks : []).map((item) => withRights(route, item)),
       ownership: route.ownership || "",

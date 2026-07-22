@@ -296,6 +296,10 @@ async function captureAction(page, outDir, index, action, before) {
   const overlayState = ({ visible, attributes, native }) => ({ visible, attributes, native });
   const beforeOverlays = new Map((before.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
   const afterOverlays = new Map((after.observableState.overlays || []).map((overlay) => [overlay.matchKey, overlay]));
+  const overlayKinds = [...beforeOverlays.values(), ...afterOverlays.values()].reduce((counts, overlay) => {
+    counts.set(overlay.kind, (counts.get(overlay.kind) || 0) + 1);
+    return counts;
+  }, new Map());
   const overlays = [...new Set([...beforeOverlays.keys(), ...afterOverlays.keys()])].map((key) => {
     const previous = beforeOverlays.get(key);
     const next = afterOverlays.get(key);
@@ -304,7 +308,7 @@ async function captureAction(page, outDir, index, action, before) {
     const afterState = next ? overlayState(next) : null;
     if (!controlled && JSON.stringify(beforeState) === JSON.stringify(afterState)) return null;
     return {
-      ...(controlled ? { binding: "controlled-overlay" } : {}),
+      ...(controlled ? { binding: "controlled-overlay" } : (overlayKinds.get(next?.kind || previous?.kind || "") === 1 ? { binding: `single-unbound:${next?.kind || previous?.kind || ""}` } : {})),
       kind: next?.kind || previous?.kind || "",
       before: beforeState,
       after: afterState,
@@ -312,6 +316,7 @@ async function captureAction(page, outDir, index, action, before) {
       removed: !next,
     };
   }).filter(Boolean);
+  const ambiguousKinds = [...new Set(overlays.filter((overlay) => !overlay.binding && overlayKinds.get(overlay.kind) > 1).map((overlay) => overlay.kind))];
   const observableState = normalizeObservableState({
     actedTarget: {
       actionKey: action.meta?.actionKey
@@ -330,6 +335,8 @@ async function captureAction(page, outDir, index, action, before) {
     resultingHash: after.htmlHash || "",
     semanticState: observableState,
     semanticHash: semanticObservableHash(observableState),
+    ambiguous: ambiguousKinds.length > 0,
+    ambiguityReason: ambiguousKinds.length ? `Multiple unbound ${ambiguousKinds.join(", ")} overlays changed.` : "",
     countDelta: Object.fromEntries([...countKeys].sort().map((key) => [
       key,
       Number(after.counts?.[key] || 0) - Number(before.counts?.[key] || 0),
