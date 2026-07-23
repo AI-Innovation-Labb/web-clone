@@ -35,8 +35,8 @@ test("acceptance report presents measured evidence and explicit evidence statuse
     },
     originalRoutes: { routes: [{ url: "https://original.test/products", status: 200 }], skipped: [{ url: "https://original.test/private", reason: "403" }] },
     cloneRoutes: { routes: [{ url: "https://clone.test/products", status: 200 }], skipped: [] },
-    originalInteractions: { actions: [{ changed: true }], discovered: { interactive: [{}], canvases: [] } },
-    cloneInteractions: { actions: [{ changed: true }], discovered: { interactive: [{}], canvases: [] } },
+    originalInteractions: { actions: [{ changed: true, observable: { semanticHash: "same" } }], discovered: { interactive: [{}], canvases: [] } },
+    cloneInteractions: { actions: [{ changed: true, observable: { semanticHash: "same" } }], discovered: { interactive: [{}], canvases: [] } },
   });
 
   assert.match(markdown, /Mode: faithful-migration/);
@@ -348,7 +348,7 @@ test("intermediate automated evidence never reports final pass while manual hard
     state: "default",
     motionPhase: "warm",
   };
-  const action = { route: "/", type: "click", selector: "#menu", target: "Menu", outcome: { state: "open" }, changed: true };
+  const action = { route: "/", type: "click", selector: "#menu", target: "Menu", outcome: { state: "open", semanticHash: "menu-open" }, changed: true };
   const markdown = buildAcceptanceReport({
     mode: "faithful-migration",
     original: { requiredViewports: [{ width: 1440, height: 900 }], captures: [capture] },
@@ -502,6 +502,7 @@ test("interaction gates reject duplicate and errored actions but ignore branded 
     selector: "#menu",
     target: "Menu",
     changed: true,
+    observable: { semanticHash: "menu-open" },
     before: { url: "https://source.test/", htmlHash: "before" },
     after: { url: "https://source.test/", htmlHash: "after", title: "Source title", bodyTextStart: "Source copy" },
   };
@@ -583,7 +584,7 @@ test("normalizes explicit and captured interaction outcomes without losing DOM r
   const explicit = {
     ...base,
     expected: {
-      state: "open", resultingHash: "menu-open", url: "/", activeElement: "", scrollDelta: 0, countDelta: { dialogs: 1 },
+      state: "open", semanticHash: "menu-open", resultingHash: "source-raw", url: "/", activeElement: "", scrollDelta: 0, countDelta: { dialogs: 1 },
       title: "Source navigation", bodyTextStart: "Source copy",
     },
   };
@@ -591,12 +592,15 @@ test("normalizes explicit and captured interaction outcomes without losing DOM r
     ...base,
     before: { ...base.before, url: "https://clone.test/" },
     after: { url: "https://clone.test/", htmlHash: "menu-open", scrollY: 0, counts: { dialogs: 1 }, title: "Clone navigation", bodyTextStart: "Clone copy" },
+    observable: { semanticHash: "menu-open", state: "open", url: "/", activeElement: "", scrollDelta: 0, countDelta: { dialogs: 1 } },
   };
   const sameResult = buildAcceptanceReport({
     mode: "branded-recreation", originalInteractions: { actions: [explicit] }, cloneInteractions: { actions: [captured] },
   });
   const differentDom = buildAcceptanceReport({
-    mode: "branded-recreation", originalInteractions: { actions: [{ ...base, after: { ...captured.after, htmlHash: "source-open" } }] }, cloneInteractions: { actions: [captured] },
+    mode: "branded-recreation",
+    originalInteractions: { actions: [{ ...base, observable: { ...captured.observable, semanticHash: "source-open" }, after: { ...captured.after, htmlHash: "source-open" } }] },
+    cloneInteractions: { actions: [captured] },
   });
 
   assert.match(sameResult, /Interaction evidence \| pass/);
@@ -632,4 +636,19 @@ test("ambiguous required overlay evidence cannot pass an interaction gate", () =
     mode: "branded-recreation", originalInteractions: { actions: [action] }, cloneInteractions: { actions: [action] },
   });
   assert.match(report, /Interaction evidence \| fail/);
+});
+
+test("required interaction actions without an observable semantic hash fail closed", () => {
+  const action = {
+    route: "/", type: "click", selector: "#menu", changed: true,
+    before: { url: "https://source.test/", htmlHash: "before" },
+    after: { url: "https://source.test/", htmlHash: "same-result" },
+  };
+  const report = buildAcceptanceReport({
+    mode: "branded-recreation",
+    originalInteractions: { actions: [action] },
+    cloneInteractions: { actions: [action] },
+  });
+
+  assert.match(report, /Interaction evidence \| fail \|.*semantic hash/i);
 });

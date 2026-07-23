@@ -322,8 +322,9 @@ function indexedActions(evidence) {
   const errors = [];
   for (const action of evidence?.actions || []) {
     if (action.required !== false && action.error) errors.push(action);
-    if (action.required !== false && action.observable && !String(action.observable.semanticHash || "").trim()) {
-      errors.push({ ...action, error: "Probe observable evidence lacks a semantic hash." });
+    const outcome = action.expected ?? action.outcome ?? action.observable;
+    if (action.required !== false && !action.error && !String(outcome?.semanticHash || "").trim()) {
+      errors.push({ ...action, error: "Required observable evidence lacks a semantic hash." });
     }
     if (action.required !== false && action.observable?.ambiguous) {
       errors.push({ ...action, error: action.observable.ambiguityReason || "Probe observable evidence is ambiguous." });
@@ -370,7 +371,14 @@ function interactionAssessment(originalInteractions, cloneInteractions) {
     return { status: "fail", reason: "Duplicate stable action identities make interaction evidence ambiguous." };
   }
   if (originalIndex.errors.length || cloneIndex.errors.length) {
-    return { status: "fail", reason: "Required interaction actions contain recorded errors." };
+    const errors = [...originalIndex.errors, ...cloneIndex.errors];
+    const missingSemanticHash = errors.some((action) => /semantic hash/i.test(action.error || ""));
+    return {
+      status: "fail",
+      reason: missingSemanticHash
+        ? "Required interaction actions lack an observable semantic hash."
+        : "Required interaction actions contain recorded errors.",
+    };
   }
   const originalActions = originalIndex.actions;
   const cloneActions = cloneIndex.actions;

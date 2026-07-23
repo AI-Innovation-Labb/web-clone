@@ -4,6 +4,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
 import { normalizeObservableState, semanticObservableHash } from "./lib/observable-state.mjs";
+import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
+import { sanitizeUrl } from "./network-capture.mjs";
 
 function usage() {
   console.log(`Usage:
@@ -242,21 +244,54 @@ function hasChanged(before, after) {
   return JSON.stringify(before.counts) !== JSON.stringify(after.counts);
 }
 
-async function freshPage(browser, args, network, consoleErrors) {
+async function freshPage(browser, args, network, consoleErrors, acquisitionPolicy, blockedByPolicy) {
   const page = await browser.newPage({ viewport: { width: args.width, height: 900 }, deviceScaleFactor: 1 });
+  const targetOrigin = new URL(args.url).origin;
+  await page.route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    try {
+      const parsed = new URL(requestUrl);
+      if (parsed.origin === targetOrigin) {
+        const decision = evaluateRobots(acquisitionPolicy.content, `${parsed.pathname}${parsed.search}`, acquisitionPolicy.userAgent);
+        if (!decision.allowed) {
+          blockedByPolicy.push({ url: sanitizeUrl(requestUrl), reason: decision.reason });
+          await route.abort("blockedbyclient");
+          return;
+        }
+      }
+    } catch {}
+    await route.continue();
+  });
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   page.on("response", (response) => {
     const request = response.request();
     if (["xhr", "fetch"].includes(request.resourceType())) {
-      network.push({ url: response.url(), status: response.status(), method: request.method(), resourceType: request.resourceType() });
+      network.push({ url: sanitizeUrl(response.url()), status: response.status(), method: request.method(), resourceType: request.resourceType() });
     }
   });
   await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {});
   if (args.waitMs > 0) await page.waitForTimeout(args.waitMs);
   return page;
+}
+
+function sanitizeStateUrl(state) {
+  if (!state || typeof state !== "object") return state;
+  return { ...state, url: state.url ? sanitizeUrl(state.url) : state.url };
+}
+
+function sanitizeActionUrls(action) {
+  return {
+    ...action,
+    before: sanitizeStateUrl(action.before),
+    after: sanitizeStateUrl(action.after),
+    ...(action.observable ? { observable: sanitizeStateUrl(action.observable) } : {}),
+    ...(action.meta ? {
+      meta: { ...action.meta, href: action.meta.href ? sanitizeUrl(action.meta.href) : action.meta.href },
+    } : {}),
+  };
 }
 
 async function captureAction(page, outDir, index, action, before) {
@@ -362,6 +397,12 @@ try {
     process.exit(args.help ? 0 : 1);
   }
 
+  const acquisitionPolicy = await fetchRobotsPolicy(args.url);
+  if (!acquisitionPolicy.allowed) throw new Error(`Acquisition blocked: ${acquisitionPolicy.reason}`);
+  const target = new URL(args.url);
+  const targetDecision = evaluateRobots(acquisitionPolicy.content, `${target.pathname}${target.search}`, acquisitionPolicy.userAgent);
+  if (!targetDecision.allowed) throw new Error(`Acquisition blocked: ${targetDecision.reason}`);
+
   const outDir = path.resolve(args.outDir);
   fs.mkdirSync(path.join(outDir, "screenshots"), { recursive: true });
 
@@ -369,8 +410,9 @@ try {
   const browser = await launchChromium(chromium);
   const network = [];
   const consoleErrors = [];
+  const blockedByPolicy = [];
 
-  const seedPage = await freshPage(browser, args, network, consoleErrors);
+  const seedPage = await freshPage(browser, args, network, consoleErrors, acquisitionPolicy, blockedByPolicy);
   const initial = await hashSnapshot(seedPage, await snapshot(seedPage));
   const discovered = await candidates(seedPage);
   await seedPage.screenshot({ path: path.join(outDir, "screenshots", "00-initial.png"), fullPage: true });
@@ -386,7 +428,7 @@ try {
 
   const results = [];
   for (let index = 0; index < actions.length; index += 1) {
-    const page = await freshPage(browser, args, network, consoleErrors);
+    const page = await freshPage(browser, args, network, consoleErrors, acquisitionPolicy, blockedByPolicy);
     const before = await hashSnapshot(page, await snapshot(page));
     try {
       results.push(await captureAction(page, outDir, index, actions[index], before));
@@ -416,11 +458,19 @@ try {
 
   const result = {
     label: args.label,
-    url: args.url,
+    url: sanitizeUrl(args.url),
     capturedAt: new Date().toISOString(),
-    initial,
-    discovered,
-    actions: results,
+    policy: acquisitionPolicy,
+    blockedByPolicy,
+    initial: sanitizeStateUrl(initial),
+    discovered: {
+      ...discovered,
+      interactive: discovered.interactive.map((item) => ({
+        ...item,
+        href: item.href ? sanitizeUrl(item.href) : item.href,
+      })),
+    },
+    actions: results.map(sanitizeActionUrls),
     network,
     consoleErrors,
     findings,

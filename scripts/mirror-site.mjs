@@ -14,6 +14,7 @@
 
 import { loadPlaywright, launchChromium } from "./lib/playwright-loader.mjs";
 import { evaluateRobots, fetchRobotsPolicy } from "./lib/robots-policy.mjs";
+import { sanitizeUrl } from "./network-capture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -83,7 +84,7 @@ await ctx.route("**/*", async (route) => {
     if (parsed.origin === origin) {
       const decision = evaluateRobots(policy.content, `${parsed.pathname}${parsed.search}`, policy.userAgent);
       if (!decision.allowed) {
-        blockedByPolicy.push({ url: requestUrl, reason: decision.reason });
+        blockedByPolicy.push({ url: sanitizeUrl(requestUrl), reason: decision.reason });
         await route.abort("blockedbyclient");
         return;
       }
@@ -122,7 +123,7 @@ for (const r of ownUrls) {
   if (!decision.allowed) {
     fail++;
     failed.push(`ROBOTS ${urlToLocalPath(r.url, origin)}`);
-    blockedByPolicy.push({ url: r.url, reason: decision.reason });
+    blockedByPolicy.push({ url: sanitizeUrl(r.url), reason: decision.reason });
     continue;
   }
   const rel = urlToLocalPath(r.url, origin);
@@ -142,15 +143,17 @@ for (const r of ownUrls) {
 // 第三方 + webfont 提示
 const thirdHosts = [...new Set(all.filter((r) => !r.url.startsWith(origin)).map((r) => { try { return new URL(r.url).host; } catch { return r.url; } }))];
 const webfontCss = all.map((r) => r.url).filter((u) => /use\.typekit\.net\/[a-z0-9]+\.css|fonts\.googleapis\.com\/css/i.test(u));
+const safeRequests = all.map((request) => ({ ...request, url: sanitizeUrl(request.url) }));
+const safeWebfontCss = webfontCss.map(sanitizeUrl);
 fs.writeFileSync(path.join(outRoot, "mirror-manifest.json"), `${JSON.stringify({
   status: failed.length ? "partial" : "complete",
   policy,
-  requests: all,
+  requests: safeRequests,
   blockedByPolicy,
   downloads: { succeeded: ok, failed },
 }, null, 2)}\n`);
 fs.writeFileSync(path.join(outRoot, "own-asset-urls.txt"), ownUrls.map((r) => urlToLocalPath(r.url, origin)).sort().join("\n") + "\n");
-fs.writeFileSync(path.join(outRoot, "third-party.json"), JSON.stringify({ hosts: thirdHosts, webfont_css_to_selfhost: webfontCss }, null, 2));
+fs.writeFileSync(path.join(outRoot, "third-party.json"), JSON.stringify({ hosts: thirdHosts, webfont_css_to_selfhost: safeWebfontCss }, null, 2));
 
 console.log(`✅ 镜像完成: ${ok} 成功 / ${fail} 失败 → ${siteDir}`);
 if (failed.length) console.log("  ⚠️ 失败:\n   " + failed.slice(0, 20).join("\n   "));

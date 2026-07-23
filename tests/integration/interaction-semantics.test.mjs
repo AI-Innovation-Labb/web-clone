@@ -12,6 +12,11 @@ const root = path.resolve(new URL("../..", import.meta.url).pathname);
 
 async function serve(t, document) {
   const server = createServer((request, response) => {
+    if (request.url === "/robots.txt") {
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("User-agent: web-clone-skill\nAllow: /\n");
+      return;
+    }
     response.writeHead(200, { "content-type": "text/html" });
     response.end(document);
   });

@@ -236,6 +236,24 @@ export async function runRouteCrawl(args) {
   const screenshotsDir = path.join(outDir, "screenshots");
   fs.mkdirSync(screenshotsDir, { recursive: true });
   const policy = await fetchRobotsPolicy(startUrl);
+  const startOrigin = new URL(startUrl).origin;
+  const policyCache = new Map([[startOrigin, Promise.resolve({ origin: startOrigin, ...policy })]]);
+  const policyForUrl = async (targetUrl) => {
+    const origin = new URL(targetUrl).origin;
+    if (!policyCache.has(origin)) {
+      policyCache.set(origin, fetchRobotsPolicy(targetUrl).then((originPolicy) => ({ origin, ...originPolicy })));
+    }
+    return policyCache.get(origin);
+  };
+  const policyDecision = async (targetUrl) => {
+    const originPolicy = await policyForUrl(targetUrl);
+    if (!originPolicy.allowed && !originPolicy.content) {
+      return { allowed: false, reason: originPolicy.reason };
+    }
+    const parsed = new URL(targetUrl);
+    return evaluateRobots(originPolicy.content, `${parsed.pathname}${parsed.search}`, originPolicy.userAgent);
+  };
+  const policies = async () => Promise.all([...policyCache.values()]);
   const baseResult = {
     schemaVersion: 1,
     label: args.label,
@@ -245,6 +263,7 @@ export async function runRouteCrawl(args) {
     maxDepth: args.maxDepth,
     allowSubdomains: args.allowSubdomains,
     policy,
+    policies: await policies(),
     routes: [],
     failed: [],
     skipped: [],
@@ -262,7 +281,7 @@ export async function runRouteCrawl(args) {
     try {
       const parsed = new URL(requestUrl);
       if (sameSite(requestUrl, startUrl, args.allowSubdomains)) {
-        const decision = evaluateRobots(policy.content, `${parsed.pathname}${parsed.search}`, policy.userAgent);
+        const decision = await policyDecision(parsed.href);
         if (!decision.allowed) {
           blockedResources.push({ url: requestUrl, reason: decision.reason });
           await route.abort("blockedbyclient");
@@ -290,7 +309,7 @@ export async function runRouteCrawl(args) {
         skipped.push({ url: current.url, reason: "external", inScope: false, captureStatus: "skipped" });
         continue;
       }
-      const routePolicy = evaluateRobots(policy.content, `${new URL(current.url).pathname}${new URL(current.url).search}`, policy.userAgent);
+      const routePolicy = await policyDecision(current.url);
       if (!routePolicy.allowed) {
         skipped.push({ url: current.url, reason: routePolicy.reason, inScope: false, captureStatus: "blocked-by-policy" });
         continue;
@@ -395,6 +414,7 @@ export async function runRouteCrawl(args) {
     failed,
     skipped,
     blockedResources,
+    policies: await policies(),
   };
   return { status: result.status, jsonFile: writeResult(outDir, result), result };
 }
